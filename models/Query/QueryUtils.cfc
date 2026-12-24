@@ -616,7 +616,7 @@ component singleton displayname="QueryUtils" accessors="true" {
 
         var dateValueType = resolvedValueType;
         if ( isPureBoxLang() && isDate( arguments.value ) ) {
-            dateValueType = listLast( arguments.value.$bx.$class.getName(), "." );
+            dateValueType = listLast( arguments.value.getClass().getName(), "." );
         }
         if ( isDate( arguments.value ) && variables.dateValueTypes.keyExists( dateValueType ) ) {
             return "TIMESTAMP";
@@ -1025,7 +1025,7 @@ component singleton displayname="QueryUtils" accessors="true" {
 
         var className = "";
         if ( isPureBoxLang() ) {
-            className = listLast( arguments.value.$bx.$class.getName(), "." );
+            className = listLast( arguments.value.getClass().getName(), "." );
         } else {
             className = listLast( toString( getMetadata( arguments.value ) ), "." )
         }

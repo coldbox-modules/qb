@@ -37,7 +37,10 @@ component extends="testbox.system.BaseSpec" {
                         "cb_Comment",
                         function( table ) {
                             table.increments( "commentID" );
-                            table.unsignedInteger( "FK_siteID" ).references( "siteID" ).onTable( "cb_Site" );
+                            table
+                                .unsignedInteger( "FK_siteID" )
+                                .references( "siteID" )
+                                .onTable( "cb_Site" );
                             table.string( "authorEmail" ).unique();
                             table.index( [ "FK_siteID", "authorEmail" ], "idx_Comment_Site" );
                         },
@@ -78,9 +81,7 @@ component extends="testbox.system.BaseSpec" {
                 var mockGrammar = getMockBox()
                     .createMock( "qb.models.Grammars.PostgresLowercaseGrammar" )
                     .init( getMockBox().createMock( "qb.models.Query.QueryUtils" ) );
-                mockGrammar
-                    .$( "runQuery" )
-                    .$results( queryNew( "one", "integer", [ { one: 1 } ] ) );
+                mockGrammar.$( "runQuery" ).$results( queryNew( "one", "integer", [ { one: 1 } ] ) );
 
                 var found = new qb.models.Schema.SchemaBuilder( mockGrammar ).hasTable( "cb_Site" );
 
@@ -92,9 +93,7 @@ component extends="testbox.system.BaseSpec" {
                 var mockGrammar = getMockBox()
                     .createMock( "qb.models.Grammars.PostgresLowercaseGrammar" )
                     .init( getMockBox().createMock( "qb.models.Query.QueryUtils" ) );
-                mockGrammar
-                    .$( "runQuery" )
-                    .$results( queryNew( "one", "integer", [ { one: 1 } ] ) );
+                mockGrammar.$( "runQuery" ).$results( queryNew( "one", "integer", [ { one: 1 } ] ) );
 
                 var found = new qb.models.Schema.SchemaBuilder( mockGrammar ).hasColumn( "cb_Site", "FK_siteID" );
 

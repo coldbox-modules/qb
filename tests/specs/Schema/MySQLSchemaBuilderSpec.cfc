@@ -654,7 +654,9 @@ component extends="tests.resources.AbstractSchemaBuilderSpec" {
     }
 
     function hasColumn() {
-        return [ "SELECT 1 FROM `information_schema`.`columns` WHERE `table_name` = ? AND `column_name` = ? AND `table_schema` = DATABASE()" ];
+        return [
+            "SELECT 1 FROM `information_schema`.`columns` WHERE `table_name` = ? AND `column_name` = ? AND `table_schema` = DATABASE()"
+        ];
     }
 
     function hasColumnInSchema() {

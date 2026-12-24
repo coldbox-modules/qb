@@ -231,6 +231,31 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     /**
+     * Compile a table exists check. Without an explicit schema, the lookup is scoped to the
+     * current database. Otherwise a table of the same name in any other database on the server
+     * is reported as existing.
+     */
+    function compileTableExists( tableName, schemaName = "" ) {
+        var sql = super.compileTableExists( argumentCollection = arguments );
+        if ( schemaName == "" ) {
+            sql &= " AND #wrapColumn( { "type": "simple", "value": "table_schema" } )# = DATABASE()";
+        }
+        return sql;
+    }
+
+    /**
+     * Compile a column exists check. Without an explicit schema, the lookup is scoped to the
+     * current database.
+     */
+    function compileColumnExists( table, column, schema = "" ) {
+        var sql = super.compileColumnExists( argumentCollection = arguments );
+        if ( schema == "" ) {
+            sql &= " AND #wrapColumn( { "type": "simple", "value": "table_schema" } )# = DATABASE()";
+        }
+        return sql;
+    }
+
+    /**
      * Compile a Builder's query into an insert string.
      *
      * @query The Builder instance.

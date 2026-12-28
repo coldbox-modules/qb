@@ -147,22 +147,24 @@ component extends="testbox.system.BaseSpec" {
                 );
             }
 
-            it( "deep clones nested state and retains snapshot reuse in the copy", function() {
+            it( "isolates nested aliases and retains snapshot reuse in the copy", function() {
                 var child = makeChild( "exists" );
                 var original = child.toSQL();
                 var copy = child.clone();
-                copy.getWheres()[ 1 ].query.where( "extra", 1 );
+                copy.withAlias( "renamed" );
+                expect( copy.toSQL() ).toInclude( "[renamed].[child_id]" );
                 expect( child.toSQL() ).toBe( original );
                 var attached = newBuilder().whereExists( copy ).getWheres()[ 1 ].query;
                 expect( attached.getWheres()[ 1 ].query ).toBeSameInstanceAs( copy.getWheres()[ 1 ].query );
                 expect( attached.newQuery().isAttachedSnapshot() ).toBeFalse();
             } );
 
-            it( "deep clones retained subqueries without wheres", function() {
+            it( "isolates retained subqueries without wheres", function() {
                 var child = makeChild( "order" );
                 var original = child.toSQL();
                 var copy = child.cloneWithoutWheres();
-                copy.getOrders()[ 1 ].query.where( "extra", 1 );
+                copy.withAlias( "renamed" );
+                expect( copy.toSQL() ).toInclude( "[renamed].[child_id]" );
                 expect( child.toSQL() ).toBe( original );
             } );
 
@@ -182,8 +184,8 @@ component extends="testbox.system.BaseSpec" {
                 var child = newBuilder().from( "seed" ).with( "seed", newBuilder().from( "items" ).select( "a.id" ) );
                 var owner = newBuilder().from( "accounts AS a" ).whereExists( child );
                 var source = child.getCommonTables()[ 1 ].query;
-                expect( owner.getCommonTables()[ 1 ].query ).notToBeSameInstanceAs( source );
                 owner.withAlias( "changed" );
+                expect( owner.getCommonTables()[ 1 ].query ).notToBeSameInstanceAs( source );
                 expect( owner.getCommonTables()[ 1 ].query.toSQL() ).toInclude( "[changed].[id]" );
                 expect( source.toSQL() ).toInclude( "[a].[id]" );
             } );

@@ -1,6 +1,98 @@
 component extends="testbox.system.BaseSpec" {
 
     function run() {
+        describe( "closure-built snapshots", function() {
+            for (
+                var mode in [
+                    "whereExists",
+                    "whereNested",
+                    "whereSub",
+                    "whereIn",
+                    "whereNull",
+                    "betweenStart",
+                    "betweenEnd",
+                    "orderBySub",
+                    "subSelect",
+                    "union",
+                    "with",
+                    "join"
+                ]
+            ) {
+                it(
+                    title = "isolates a builder saved from the #mode# callback",
+                    data = { mode: mode },
+                    body = function( data ) {
+                        var owner = newBuilder().from( "accounts" );
+                        var saved = {};
+                        attachCallback(
+                            owner,
+                            data.mode,
+                            function( child ) {
+                                saved.query = child;
+                                if ( data.mode != "whereNested" ) {
+                                    child.from( "items" ).select( "id" );
+                                }
+                                child.where( "active", 1 );
+                            }
+                        );
+                        var sql = owner.toSQL();
+                        var bindings = serializeJSON( owner.getBindings() );
+                        saved.query.where( "tenant_id", 42 ).whereNull( "deleted_at" );
+                        expect( saved.query.toSQL() ).toInclude( "[tenant_id] = ? AND [deleted_at] IS NULL" );
+                        expect( saved.query.getBindings().map( ( binding ) => binding.value ) ).toBe( [ 1, 42 ] );
+                        expect( owner.toSQL() ).toBe( sql );
+                        expect( serializeJSON( owner.getBindings() ) ).toBe( bindings );
+                    }
+                );
+            }
+        } );
+
+        describe( "copying query state", function() {
+            it( "clears collections seeded by an overridden newQuery", function() {
+                var source = new tests.resources.PrepopulatedQueryBuilder(
+                    grammar = new qb.models.Grammars.SqlServerGrammar()
+                );
+                source.from( "users" ).setColumns( [] );
+                var copy = source.clone();
+                expect( copy.getTableName() ).toBe( "users" );
+                expect( copy.getAggregate() ).toBeEmpty();
+                expect( copy.getColumns() ).toBeEmpty();
+                expect( copy.getJoins() ).toBeEmpty();
+                expect( copy.getWheres() ).toBeEmpty();
+                expect( copy.getGroups() ).toBeEmpty();
+                expect( copy.getHavings() ).toBeEmpty();
+                expect( copy.getUnions() ).toBeEmpty();
+                expect( copy.getOrders() ).toBeEmpty();
+                expect( copy.getCommonTables() ).toBeEmpty();
+                expect( copy.getReturning() ).toBeEmpty();
+                expect( copy.getUpdates() ).toBeEmpty();
+            } );
+
+            it( "preserves null bindings and sparse array positions", function() {
+                var source = newBuilder().from( "items" ).whereIn( "id", [ 1, javacast( "null", "" ), 3 ] );
+                var values = [ 1, javacast( "null", "" ), 3 ];
+                values[ 5 ] = 5;
+                source.addUpdate( { scores: values } );
+                var nullable = { "null": true, "cfsqltype": "INTEGER" };
+                nullable.value = javacast( "null", "" );
+                source.addBindings( nullable );
+                var copy = source.clone();
+                expect( copy.toSQL() ).toBe( source.toSQL() );
+                expect( copy.getBindings() ).toHaveLength( 4 );
+                var copiedBinding = copy.getBindings()[ 4 ];
+                expect( isNull( copiedBinding.value ) ).toBeTrue();
+                expect( structKeyExists( copiedBinding, "value" ) ).toBe( structKeyExists( nullable, "value" ) );
+                expect( copy.getBindings()[ 2 ].null ).toBeTrue();
+                var scores = copy.getUpdates().scores;
+                expect( scores ).toHaveLength( 5 );
+                expect( scores[ 1 ] ).toBe( 1 );
+                expect( !arrayIsDefined( scores, 2 ) || isNull( scores[ 2 ] ) ).toBeTrue();
+                expect( scores[ 3 ] ).toBe( 3 );
+                expect( !arrayIsDefined( scores, 4 ) || isNull( scores[ 4 ] ) ).toBeTrue();
+                expect( scores[ 5 ] ).toBe( 5 );
+            } );
+        } );
+
         describe( "nested builder snapshots", function() {
             for (
                 var mode in [
@@ -118,6 +210,50 @@ component extends="testbox.system.BaseSpec" {
 
     private function newBuilder() {
         return new qb.models.Query.QueryBuilder( grammar = new qb.models.Grammars.SqlServerGrammar() );
+    }
+
+    private void function attachCallback( required any owner, required string mode, required any callback ) {
+        switch ( arguments.mode ) {
+            case "whereExists":
+                arguments.owner.whereExists( arguments.callback );
+                break;
+            case "whereNested":
+                arguments.owner.where( arguments.callback );
+                break;
+            case "whereSub":
+                arguments.owner.where( "id", "=", arguments.callback );
+                break;
+            case "whereIn":
+                arguments.owner.whereIn( "id", arguments.callback );
+                break;
+            case "whereNull":
+                arguments.owner.whereNull( arguments.callback );
+                break;
+            case "betweenStart":
+                arguments.owner.whereBetween( "id", arguments.callback, 10 );
+                break;
+            case "betweenEnd":
+                arguments.owner.whereBetween( "id", 0, arguments.callback );
+                break;
+            case "orderBySub":
+                arguments.owner.orderBySub( arguments.callback );
+                break;
+            case "subSelect":
+                arguments.owner.subSelect( "score", arguments.callback );
+                break;
+            case "union":
+                arguments.owner.union( arguments.callback );
+                break;
+            case "with":
+                arguments.owner.with( "seed", arguments.callback );
+                break;
+            case "join":
+                var configure = arguments.callback;
+                arguments.owner.join( "details", function( clause ) {
+                    clause.whereExists( configure );
+                } );
+                break;
+        }
     }
 
     private function makeChild( required string mode ) {

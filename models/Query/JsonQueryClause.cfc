@@ -99,7 +99,7 @@ component {
                 combinator: arguments.combinator,
                 negate: arguments.negate
             } );
-        arguments.builder.addBindings( binding, "where" );
+        arguments.builder.addPreparedBindings( binding, "where" );
         return arguments.builder;
     }
 
@@ -148,7 +148,7 @@ component {
                 operator: arguments.operator,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( binding, "where" );
+        arguments.builder.addPreparedBindings( binding, "where" );
         return arguments.builder;
     }
 

@@ -112,6 +112,52 @@ component singleton displayname="QueryUtils" accessors="true" {
     }
 
     /**
+     * Internal. Engines report binary data as an array and XML as a struct, but
+     * neither can be copied element by element.
+     */
+    public boolean function isOpaqueValue( required any value ) {
+        return isBinary( arguments.value ) || isXMLNode( arguments.value );
+    }
+
+    /**
+     * Internal. Own caller-supplied containers before sharing bindings and column definitions.
+     * Preserve object values (including JDBC dates) and the positions of null or missing items.
+     */
+    public any function copyInputValue( required any value ) {
+        if ( isSimpleValue( arguments.value ) || isOpaqueValue( arguments.value ) ) {
+            return arguments.value;
+        }
+        if ( isArray( arguments.value ) ) {
+            var items = [];
+            if ( !arguments.value.isEmpty() ) {
+                arrayResize( items, arguments.value.len() );
+            }
+            for ( var i = 1; i <= arguments.value.len(); i++ ) {
+                if ( arrayIsDefined( arguments.value, i ) && !isNull( arguments.value[ i ] ) ) {
+                    items[ i ] = copyInputValue( arguments.value[ i ] );
+                }
+            }
+            return items;
+        }
+        if ( isObject( arguments.value ) && isStruct( arguments.value ) && isExpression( arguments.value ) ) {
+            return new qb.models.Query.Expression(
+                arguments.value.getSQL(),
+                copyInputValue( arguments.value.getBindings() )
+            );
+        }
+        if ( isObject( arguments.value ) || !isStruct( arguments.value ) ) {
+            return arguments.value;
+        }
+        var result = {};
+        for ( var key in arguments.value ) {
+            result[ key ] = isNull( arguments.value[ key ] ) ? javacast( "null", "" ) : copyInputValue(
+                arguments.value[ key ]
+            );
+        }
+        return result;
+    }
+
+    /**
      * Extract a binding from a value.
      *
      * @value The value from which to extract the binding
@@ -139,7 +185,7 @@ component singleton displayname="QueryUtils" accessors="true" {
         var binding = {};
         if ( isStruct( value ) ) {
             if ( structKeyExists( value, "isExpression" ) && value.isExpression == true ) {
-                return value;
+                return copyInputValue( value );
             }
 
             var invalidKeys = [];
@@ -150,7 +196,11 @@ component singleton displayname="QueryUtils" accessors="true" {
                 ) {
                     invalidKeys.append( key );
                 }
-                binding[ key ] = isNull( value[ key ] ) ? javacast( "null", "" ) : value[ key ];
+                if ( isNull( value[ key ] ) ) {
+                    binding[ key ] = javacast( "null", "" );
+                } else {
+                    binding[ key ] = isSimpleValue( value[ key ] ) ? value[ key ] : copyInputValue( value[ key ] );
+                }
             }
             if ( !invalidKeys.isEmpty() ) {
                 throw(

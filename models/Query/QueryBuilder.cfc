@@ -434,6 +434,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return void
      */
     private void function setDefaultValues() {
+        variables.attachedSnapshot = false;
         variables.distinct = false;
         variables.aggregate = {};
         variables.columns = [ { "type": "simple", "value": "*" } ];
@@ -3984,6 +3985,21 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     /*******************************************************************************\
     |                               utility functions                               |
     \*******************************************************************************/
+
+    /**
+     * Internal. Only snapshots owned by a containing query can be shared on attachment.
+     */
+    public boolean function isAttachedSnapshot() {
+        return variables.attachedSnapshot;
+    }
+
+    /**
+     * Internal. Marks a detached copy for use as a nested query.
+     */
+    public QueryBuilder function markAttachedSnapshot() {
+        variables.attachedSnapshot = true;
+        return this;
+    }
 
     /**
      * Returns whether the object is a JoinClause.

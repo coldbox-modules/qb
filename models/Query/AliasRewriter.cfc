@@ -22,7 +22,7 @@ component {
         required string newAlias
     ) {
         for ( var union in arguments.builder.getUnions() ) {
-            renameAliasesInNestedQuery(
+            union.query = renameAliasesInNestedQuery(
                 arguments.builder,
                 union.query,
                 arguments.oldAlias,
@@ -37,7 +37,7 @@ component {
         required string newAlias
     ) {
         for ( var commonTable in arguments.builder.getCommonTables() ) {
-            renameAliasesInNestedQuery(
+            commonTable.query = renameAliasesInNestedQuery(
                 arguments.builder,
                 commonTable.query,
                 arguments.oldAlias,
@@ -52,12 +52,11 @@ component {
         required string newAlias
     ) {
         var updates = arguments.builder.getUpdates();
-        for ( var column in updates ) {
-            var value = updates[ column ];
-            if ( arguments.builder.getUtils().isBuilder( value ) ) {
-                renameAliasesInNestedQuery(
+        for ( var column in structKeyArray( updates ) ) {
+            if ( !isNull( updates[ column ] ) && arguments.builder.getUtils().isBuilder( updates[ column ] ) ) {
+                updates[ column ] = renameAliasesInNestedQuery(
                     arguments.builder,
-                    value,
+                    updates[ column ],
                     arguments.oldAlias,
                     arguments.newAlias
                 );
@@ -65,7 +64,7 @@ component {
         }
     }
 
-    private void function renameAliasesInNestedQuery(
+    private QueryBuilder function renameAliasesInNestedQuery(
         required QueryBuilder builder,
         required QueryBuilder query,
         required string oldAlias,
@@ -79,9 +78,27 @@ component {
             shadowsAlias = compareNoCase( listLast( nestedTable, "." ), arguments.oldAlias ) == 0;
         }
 
-        if ( !shadowsAlias ) {
-            arguments.query.renameAliases( arguments.oldAlias, arguments.newAlias );
+        if ( shadowsAlias ) {
+            return arguments.query;
         }
+        return copyAndRename( argumentCollection = arguments );
+    }
+
+    /**
+     * Detach this level before rewriting it. Descendants are copied as the rewrite visits them.
+     */
+    private QueryBuilder function copyAndRename(
+        required QueryBuilder builder,
+        required QueryBuilder query,
+        required string oldAlias,
+        required string newAlias
+    ) {
+        var renamed = arguments.builder
+            .getQueryExecutor()
+            .cloneBuilder( builder = arguments.query, shareAttachedQueries = true )
+            .markAttachedSnapshot();
+        renamed.renameAliases( arguments.oldAlias, arguments.newAlias );
+        return renamed;
     }
 
     private void function renameAliasesInColumns(
@@ -92,7 +109,7 @@ component {
         for ( var column in arguments.builder.getColumns() ) {
             renameAliasInTypedColumn( column, arguments.oldAlias, arguments.newAlias );
             if ( column.type == "builder" ) {
-                renameAliasesInNestedQuery(
+                column.value = renameAliasesInNestedQuery(
                     arguments.builder,
                     column.value,
                     arguments.oldAlias,
@@ -157,7 +174,7 @@ component {
     ) {
         for ( var order in arguments.builder.getOrders() ) {
             if ( order.keyExists( "query" ) ) {
-                renameAliasesInNestedQuery(
+                order.query = renameAliasesInNestedQuery(
                     arguments.builder,
                     order.query,
                     arguments.oldAlias,
@@ -242,7 +259,7 @@ component {
         required string newAlias
     ) {
         renameAliasInTypedColumn( arguments.where.column, arguments.oldAlias, arguments.newAlias );
-        renameAliasesInNestedQuery(
+        arguments.where.query = renameAliasesInNestedQuery(
             arguments.builder,
             arguments.where.query,
             arguments.oldAlias,
@@ -284,7 +301,7 @@ component {
         required string newAlias
     ) {
         renameAliasInTypedColumn( arguments.where.column, arguments.oldAlias, arguments.newAlias );
-        renameAliasesInNestedQuery(
+        arguments.where.query = renameAliasesInNestedQuery(
             arguments.builder,
             arguments.where.query,
             arguments.oldAlias,
@@ -315,7 +332,7 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        renameAliasesInNestedQuery(
+        arguments.where.query = renameAliasesInNestedQuery(
             arguments.builder,
             arguments.where.query,
             arguments.oldAlias,
@@ -338,7 +355,13 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        arguments.where.query.renameAliases( arguments.oldAlias, arguments.newAlias );
+        // A predicate group inherits its parent's alias and cannot shadow it.
+        arguments.where.query = copyAndRename(
+            arguments.builder,
+            arguments.where.query,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
     }
 
     private void function renameAliasInWhereNull(
@@ -389,7 +412,7 @@ component {
             !isNull( arguments.where.start ) &&
             arguments.builder.getUtils().isBuilder( arguments.where.start )
         ) {
-            renameAliasesInNestedQuery(
+            arguments.where.start = renameAliasesInNestedQuery(
                 arguments.builder,
                 arguments.where.start,
                 arguments.oldAlias,
@@ -401,7 +424,7 @@ component {
             !isNull( arguments.where.end ) &&
             arguments.builder.getUtils().isBuilder( arguments.where.end )
         ) {
-            renameAliasesInNestedQuery(
+            arguments.where.end = renameAliasesInNestedQuery(
                 arguments.builder,
                 arguments.where.end,
                 arguments.oldAlias,

@@ -96,19 +96,22 @@ component {
     }
 
     /**
-     * Creates an isolated clone without copying lazily instantiated collaborators.
+     * Clones query state without copying lazily instantiated collaborators.
+     * Only internal attachment and alias rewrites may share existing snapshots.
      */
     public QueryBuilder function cloneBuilder(
         required QueryBuilder builder,
         boolean includeWheres = true,
-        boolean includeOrders = true
+        boolean includeOrders = true,
+        boolean shareAttachedQueries = false
     ) {
         var clonedQuery = arguments.builder.newQuery();
         copyQueryState(
             arguments.builder,
             clonedQuery,
             arguments.includeWheres,
-            arguments.includeOrders
+            arguments.includeOrders,
+            arguments.shareAttachedQueries
         );
         if ( arguments.builder.isPretending() ) {
             clonedQuery.pretend();
@@ -117,7 +120,10 @@ component {
     }
 
     /**
-     * Clones a child builder and hoists statement-level CTEs when needed.
+     * Clones the child and hoists statement-level CTEs. Previously attached descendants
+     * are shared so each new level copies only one builder in a chain of subqueries.
+     * Treat nested builders reached through raw getters (e.g. getWheres()[ 1 ].query)
+     * as read-only. Public clone operations still make independent deep copies.
      */
     public QueryBuilder function snapshotBuilder( required QueryBuilder owner, required any builder ) {
         if (
@@ -127,7 +133,7 @@ component {
         ) {
             arguments.builder = arguments.builder.retrieveQuery();
         }
-        var snapshot = cloneBuilder( arguments.builder );
+        var snapshot = cloneBuilder( builder = arguments.builder, shareAttachedQueries = true ).markAttachedSnapshot();
         var hoistTarget = arguments.owner.isJoin() ? arguments.owner.getJoiningQuery() : arguments.owner;
         hoistNestedCommonTables( snapshot, hoistTarget );
         return snapshot;
@@ -308,11 +314,14 @@ component {
         required QueryBuilder source,
         required QueryBuilder target,
         boolean includeWheres = true,
-        boolean includeOrders = true
+        boolean includeOrders = true,
+        boolean shareAttachedQueries = false
     ) {
         arguments.target.setDistinct( arguments.source.getDistinct() );
         arguments.target.setAggregate( cloneQueryStateValue( arguments.source, arguments.source.getAggregate() ) );
-        arguments.target.setColumns( cloneQueryStateValue( arguments.source, arguments.source.getColumns() ) );
+        arguments.target.setColumns(
+            cloneQueryStateValue( arguments.source, arguments.source.getColumns(), arguments.shareAttachedQueries )
+        );
         arguments.target.setTableName( cloneQueryStateValue( arguments.source, arguments.source.getTableName() ) );
         if ( !isNull( arguments.source.getForClause() ) ) {
             arguments.target.setForClause( cloneQueryStateValue( arguments.source, arguments.source.getForClause() ) );
@@ -322,18 +331,32 @@ component {
         arguments.target.setLockValue( arguments.source.getLockValue() );
         var clonedJoins = [];
         for ( var join in arguments.source.getJoins() ) {
-            clonedJoins.append( cloneJoinClause( arguments.source, join, arguments.target ) );
+            clonedJoins.append(
+                cloneJoinClause(
+                    arguments.source,
+                    join,
+                    arguments.target,
+                    arguments.shareAttachedQueries
+                )
+            );
         }
         arguments.target.setJoins( clonedJoins );
         if ( arguments.includeWheres ) {
-            arguments.target.setWheres( cloneQueryStateValue( arguments.source, arguments.source.getWheres() ) );
+            arguments.target.setWheres(
+                cloneQueryStateValue( arguments.source, arguments.source.getWheres(), arguments.shareAttachedQueries )
+            );
         }
         arguments.target.setGroups( cloneQueryStateValue( arguments.source, arguments.source.getGroups() ) );
         arguments.target.setHavings( cloneQueryStateValue( arguments.source, arguments.source.getHavings() ) );
-        arguments.target.setUnions( cloneQueryStateValue( arguments.source, arguments.source.getUnions() ) );
+        arguments.target.setUnions(
+            cloneQueryStateValue( arguments.source, arguments.source.getUnions(), arguments.shareAttachedQueries )
+        );
         if ( arguments.includeOrders ) {
-            arguments.target.setOrders( cloneQueryStateValue( arguments.source, arguments.source.getOrders() ) );
+            arguments.target.setOrders(
+                cloneQueryStateValue( arguments.source, arguments.source.getOrders(), arguments.shareAttachedQueries )
+            );
         }
+        // Hoisted CTEs must remain independent of the source graph.
         arguments.target.setCommonTables( cloneQueryStateValue( arguments.source, arguments.source.getCommonTables() ) );
         if ( !isNull( arguments.source.getLimitValue() ) ) {
             arguments.target.setLimitValue( arguments.source.getLimitValue() );
@@ -364,7 +387,8 @@ component {
     public JoinClause function cloneJoinClause(
         required QueryBuilder source,
         required JoinClause join,
-        required QueryBuilder joiningQuery
+        required QueryBuilder joiningQuery,
+        boolean shareAttachedQueries = false
     ) {
         var clonedJoin = new qb.models.Query.JoinClause(
             arguments.joiningQuery,
@@ -373,11 +397,19 @@ component {
             arguments.join.getLateralRawExpression(),
             cloneQueryStateValue( arguments.source, arguments.join.getLateralBindings() )
         );
-        copyQueryState( arguments.join, clonedJoin );
+        copyQueryState(
+            source = arguments.join,
+            target = clonedJoin,
+            shareAttachedQueries = arguments.shareAttachedQueries
+        );
         return clonedJoin;
     }
 
-    private any function cloneQueryStateValue( required QueryBuilder source, any value ) {
+    private any function cloneQueryStateValue(
+        required QueryBuilder source,
+        any value,
+        boolean shareAttachedQueries = false
+    ) {
         if ( isSimpleValue( arguments.value ) ) {
             return arguments.value;
         }
@@ -385,7 +417,11 @@ component {
             return javacast( "null", "" );
         }
         if ( arguments.source.getUtils().isBuilder( arguments.value ) ) {
-            return cloneBuilder( arguments.value );
+            if ( arguments.shareAttachedQueries && arguments.value.isAttachedSnapshot() ) {
+                return arguments.value;
+            }
+            var clonedValue = cloneBuilder( arguments.value );
+            return arguments.value.isAttachedSnapshot() ? clonedValue.markAttachedSnapshot() : clonedValue;
         }
         if ( arguments.source.getUtils().isExpression( arguments.value ) ) {
             return new qb.models.Query.Expression(
@@ -403,7 +439,11 @@ component {
             }
             for ( var i = 1; i <= arguments.value.len(); i++ ) {
                 if ( arrayIsDefined( arguments.value, i ) && !isNull( arguments.value[ i ] ) ) {
-                    clonedArray[ i ] = cloneQueryStateValue( arguments.source, arguments.value[ i ] );
+                    clonedArray[ i ] = cloneQueryStateValue(
+                        arguments.source,
+                        arguments.value[ i ],
+                        arguments.shareAttachedQueries
+                    );
                 }
             }
             return clonedArray;
@@ -413,7 +453,7 @@ component {
             for ( var key in arguments.value ) {
                 clonedStruct[ key ] = isNull( arguments.value[ key ] )
                  ? javacast( "null", "" )
-                 : cloneQueryStateValue( arguments.source, arguments.value[ key ] );
+                 : cloneQueryStateValue( arguments.source, arguments.value[ key ], arguments.shareAttachedQueries );
             }
             return clonedStruct;
         }

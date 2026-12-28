@@ -43,11 +43,31 @@ component extends="testbox.system.BaseSpec" {
                 expect( snapshot.getOffsetValue() ).toBe( 5 );
                 expect( snapshot.isPretending() ).toBeTrue();
 
-                snapshot.getColumns()[ 2 ].value.where( "id", -1 );
-                snapshot.getJoins()[ 1 ].where( "teams.id", -1 );
-                snapshot.getUnions()[ 1 ].query.where( "id", -1 );
-                snapshot.getCommonTables()[ 1 ].query.where( "id", -1 );
-                snapshot.getRawBindings().select[ 1 ].value = -1;
+                snapshot
+                    .subSelect(
+                        "other_id",
+                        snapshot
+                            .newQuery()
+                            .from( "children" )
+                            .where( "id", -1 )
+                    )
+                    .join( "details", function( join ) {
+                        join.where( "details.id", -1 );
+                    } )
+                    .union(
+                        snapshot
+                            .newQuery()
+                            .from( "archived_users" )
+                            .where( "id", -1 )
+                    )
+                    .with(
+                        "other_users",
+                        snapshot
+                            .newQuery()
+                            .from( "users" )
+                            .where( "id", -1 )
+                    )
+                    .selectRaw( "? AS extra", [ -1 ] );
                 snapshot.where( "id", 99 );
                 expect( source.toSQL() ).toBe( sourceSQL );
                 expect( source.getBindings() ).toBe( sourceBindings );
@@ -57,8 +77,8 @@ component extends="testbox.system.BaseSpec" {
             it( "keeps ordinary clones complete and isolated", function() {
                 var source = new qb.models.Query.QueryBuilder().from( "users" ).where( "id", 1 );
                 var clone = source.clone();
-                clone.getRawBindings().where[ 1 ].value = 2;
-                clone.where( "active", 1 );
+                clone.where( "active", 2 );
+                expect( clone.getBindings().map( ( binding ) => binding.value ) ).toBe( [ 1, 2 ] );
                 expect( source.getWheres() ).toHaveLength( 1 );
                 expect( source.getBindings()[ 1 ].value ).toBe( 1 );
                 expect( clone.getWheres() ).toHaveLength( 2 );

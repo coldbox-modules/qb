@@ -293,7 +293,7 @@ component displayname="Grammar" accessors="true" singleton {
                 var aggregate = queryToCompile.getAggregate();
                 var unionQuery = queryToCompile
                     .getQueryExecutor()
-                    .cloneBuilder( builder = queryToCompile, shareAttachedQueries = true )
+                    .cloneBuilder( queryToCompile )
                     .setAggregate( {} );
                 queryToCompile = queryToCompile
                     .getQueryExecutor()

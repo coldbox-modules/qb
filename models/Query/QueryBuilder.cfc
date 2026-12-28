@@ -2622,11 +2622,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     private numeric function getCountForPagination( struct options = {} ) {
         if ( !variables.groups.isEmpty() || !variables.havings.isEmpty() || variables.distinct ) {
             var executor = getCollaborator( "QueryExecutor" );
-            var countSource = executor.cloneBuilder(
-                builder = this,
-                includeOrders = false,
-                shareAttachedQueries = true
-            );
+            var countSource = executor.cloneBuilder( builder = this, includeOrders = false );
             var countQuery = executor.prepareInternalExecutionBuilder( this, newQuery() );
             return executor
                 .attachDerivedTableSnapshot( countQuery, countSource, "aggregate_table" )
@@ -2814,10 +2810,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
                     }
                 } else {
                     var executor = getQueryExecutor();
-                    var batchQuery = executor.prepareInternalExecutionBuilder(
-                        this,
-                        executor.cloneBuilder( builder = this, shareAttachedQueries = true )
-                    );
+                    var batchQuery = executor.prepareInternalExecutionBuilder( this, executor.cloneBuilder( this ) );
                     results.append(
                         batchQuery.insert( values = batch, options = arguments.options, toSql = arguments.toSql )
                     );
@@ -3647,7 +3640,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      */
     public any function exists( struct options = {}, boolean toSQL = false ) {
         var executor = getQueryExecutor();
-        var existsSource = executor.cloneBuilder( builder = this, shareAttachedQueries = true ).setLimitValue( 1 );
+        var existsSource = executor.cloneBuilder( this ).setLimitValue( 1 );
         var existsQuery = executor.prepareInternalExecutionBuilder( this, newQuery() ).clearFrom();
         executor.hoistNestedCommonTables( existsSource, existsQuery );
         var existsSql = withGrammarWrapping( "compileSelect", { "query": existsSource } );
@@ -4081,7 +4074,8 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     }
 
     /**
-     * Clones the current query into a new query instance.
+     * Clones the current query. Changes through builder methods are isolated.
+     * Internal bindings and clauses reached through getters are shared and read-only.
      *
      * @return qb.models.Query.QueryBuilder
      */
@@ -4091,7 +4085,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
     /**
      * Clones all query state except the root WHERE predicates and their bindings.
-     * Nested queries retained in projections, joins, and other clauses remain isolated.
+     * As with clone(), shared clauses are detached before alias rewrites.
      */
     public QueryBuilder function cloneWithoutWheres() {
         return getCollaborator( "QueryExecutor" ).cloneBuilder( this, false );

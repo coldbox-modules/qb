@@ -36,13 +36,13 @@ component extends="testbox.system.BaseSpec" {
                                 expect( owner.getCommonTables() ).toHaveLength( data.withCTE ? 1 : 0 );
 
                                 captured.where( "source.id", -1 ).selectRaw( "? AS added", [ -2 ] );
-                                captured.getRawBindings().select[ 1 ].value = -10;
-                                captured.getRawBindings().where[ 1 ].value = -20;
-                                captured.getRawBindings().orderBy[ 1 ].value = -40;
-                                captured.getWheres()[ 2 ].query.where( "id", -30 );
+                                captured
+                                    .selectRaw( "? AS extra", [ -10 ] )
+                                    .where( "tenant_id", -20 )
+                                    .orderByRaw( "CASE WHEN ? = 1 THEN id END", [ -40 ] )
+                                    .whereExists( newBuilder().from( "children" ).where( "id", -30 ) );
                                 if ( data.withCTE ) {
-                                    captured.getCommonTables()[ 1 ].query.where( "id", -5 );
-                                    captured.getRawBindings().commonTables[ 1 ].value = -5;
+                                    captured.with( "extra_seed", newBuilder().from( "seed_rows" ).where( "id", -5 ) );
                                 }
                                 expect( owner.toSQL() ).toBe( attachedSQL );
                                 expect( owner.getBindings() ).toBe( attachedBindings );

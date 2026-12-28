@@ -98,7 +98,7 @@ component {
     ) {
         var renamed = arguments.builder
             .getQueryExecutor()
-            .cloneBuilder( builder = arguments.query, shareAttachedQueries = true )
+            .cloneBuilder( arguments.query )
             .markAttachedSnapshot();
         renamed.renameAliases( arguments.oldAlias, arguments.newAlias );
         return renamed;

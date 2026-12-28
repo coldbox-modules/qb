@@ -97,7 +97,7 @@ component {
 
     /**
      * Clones query state without copying lazily instantiated collaborators.
-     * Only internal attachment and alias rewrites may share existing snapshots.
+     * Attachments, internal execution copies and alias rewrites may share read-only state.
      */
     public QueryBuilder function cloneBuilder(
         required QueryBuilder builder,
@@ -122,7 +122,7 @@ component {
     /**
      * Clones the child and hoists statement-level CTEs. Previously attached descendants
      * are shared so each new level copies only one builder in a chain of subqueries.
-     * Treat nested builders reached through raw getters (e.g. getWheres()[ 1 ].query)
+     * Treat bindings, clause definitions and nested builders reached through raw getters
      * as read-only. Public clone operations still make independent deep copies.
      */
     public QueryBuilder function snapshotBuilder( required QueryBuilder owner, required any builder ) {
@@ -153,7 +153,7 @@ component {
         }
         if ( !arguments.builder.getCommonTables().isEmpty() || !isNull( arguments.builder.getShouldWrapValues() ) ) {
             var snapshot = snapshotBuilder( arguments.owner, arguments.builder );
-            return { sql: snapshot.toSQL(), bindings: snapshot.getBindings() };
+            return { sql: snapshot.toSQL(), bindings: cloneQueryStateValue( snapshot, snapshot.getBindings() ) };
         }
         var sql = arguments.builder.toSQL();
         return { sql: sql, bindings: cloneQueryStateValue( arguments.builder, arguments.builder.getBindings() ) };
@@ -317,6 +317,43 @@ component {
         return !arguments.source.isEmpty() || !arguments.target.isEmpty();
     }
 
+    /**
+     * Attachment copies the clause list only. Its definitions are read-only once shared.
+     */
+    private array function copyClauses( required QueryBuilder source, required array clauses, boolean share = false ) {
+        if ( !arguments.share ) {
+            return cloneQueryStateValue( arguments.source, arguments.clauses );
+        }
+        var copy = [];
+        for ( var clause in arguments.clauses ) {
+            // A caller may still hold the IN list or a complex parameter value.
+            if (
+                isStruct( clause ) && (
+                    structKeyExists( clause, "values" ) ||
+                    ( structKeyExists( clause, "value" ) && !isNull( clause.value ) && !isSimpleValue( clause.value ) )
+                )
+            ) {
+                copy.append( cloneQueryStateValue( arguments.source, clause, true ) );
+            } else {
+                copy.append( clause );
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * Gives a builder its own clause definitions before they are changed in place.
+     */
+    public void function detachClauses( required QueryBuilder builder ) {
+        arguments.builder.setColumns( cloneQueryStateValue( arguments.builder, arguments.builder.getColumns(), true ) );
+        arguments.builder.setWheres( cloneQueryStateValue( arguments.builder, arguments.builder.getWheres(), true ) );
+        arguments.builder.setGroups( cloneQueryStateValue( arguments.builder, arguments.builder.getGroups(), true ) );
+        arguments.builder.setHavings( cloneQueryStateValue( arguments.builder, arguments.builder.getHavings(), true ) );
+        arguments.builder.setUnions( cloneQueryStateValue( arguments.builder, arguments.builder.getUnions(), true ) );
+        arguments.builder.setOrders( cloneQueryStateValue( arguments.builder, arguments.builder.getOrders(), true ) );
+        arguments.builder.setClausesShared( false );
+    }
+
     private void function copyQueryState(
         required QueryBuilder source,
         required QueryBuilder target,
@@ -324,13 +361,17 @@ component {
         boolean includeOrders = true,
         boolean shareAttachedQueries = false
     ) {
+        if ( arguments.shareAttachedQueries ) {
+            arguments.source.setClausesShared( true );
+            arguments.target.setClausesShared( true );
+        }
         arguments.target.setDistinct( arguments.source.getDistinct() );
         if ( needsCopy( arguments.source.getAggregate(), arguments.target.getAggregate() ) ) {
             arguments.target.setAggregate( cloneQueryStateValue( arguments.source, arguments.source.getAggregate() ) );
         }
         if ( needsCopy( arguments.source.getColumns(), arguments.target.getColumns() ) ) {
             arguments.target.setColumns(
-                cloneQueryStateValue( arguments.source, arguments.source.getColumns(), arguments.shareAttachedQueries )
+                copyClauses( arguments.source, arguments.source.getColumns(), arguments.shareAttachedQueries )
             );
         }
         arguments.target.setTableName( cloneQueryStateValue( arguments.source, arguments.source.getTableName() ) );
@@ -356,23 +397,27 @@ component {
         }
         if ( arguments.includeWheres && needsCopy( arguments.source.getWheres(), arguments.target.getWheres() ) ) {
             arguments.target.setWheres(
-                cloneQueryStateValue( arguments.source, arguments.source.getWheres(), arguments.shareAttachedQueries )
+                copyClauses( arguments.source, arguments.source.getWheres(), arguments.shareAttachedQueries )
             );
         }
         if ( needsCopy( arguments.source.getGroups(), arguments.target.getGroups() ) ) {
-            arguments.target.setGroups( cloneQueryStateValue( arguments.source, arguments.source.getGroups() ) );
+            arguments.target.setGroups(
+                copyClauses( arguments.source, arguments.source.getGroups(), arguments.shareAttachedQueries )
+            );
         }
         if ( needsCopy( arguments.source.getHavings(), arguments.target.getHavings() ) ) {
-            arguments.target.setHavings( cloneQueryStateValue( arguments.source, arguments.source.getHavings() ) );
+            arguments.target.setHavings(
+                copyClauses( arguments.source, arguments.source.getHavings(), arguments.shareAttachedQueries )
+            );
         }
         if ( needsCopy( arguments.source.getUnions(), arguments.target.getUnions() ) ) {
             arguments.target.setUnions(
-                cloneQueryStateValue( arguments.source, arguments.source.getUnions(), arguments.shareAttachedQueries )
+                copyClauses( arguments.source, arguments.source.getUnions(), arguments.shareAttachedQueries )
             );
         }
         if ( arguments.includeOrders && needsCopy( arguments.source.getOrders(), arguments.target.getOrders() ) ) {
             arguments.target.setOrders(
-                cloneQueryStateValue( arguments.source, arguments.source.getOrders(), arguments.shareAttachedQueries )
+                copyClauses( arguments.source, arguments.source.getOrders(), arguments.shareAttachedQueries )
             );
         }
         // Hoisted CTEs must remain independent of the source graph.
@@ -406,7 +451,9 @@ component {
                 continue;
             }
             arguments.target.addBindings(
-                cloneQueryStateValue( arguments.source, sourceBindings[ bindingType ] ),
+                arguments.shareAttachedQueries && bindingType != "commonTables"
+                 ? sourceBindings[ bindingType ]
+                 : cloneQueryStateValue( arguments.source, sourceBindings[ bindingType ] ),
                 bindingType
             );
         }

@@ -310,6 +310,13 @@ component {
         );
     }
 
+    /**
+     * An overridden newQuery() may seed state that an empty source must clear.
+     */
+    private boolean function needsCopy( required any source, required any target ) {
+        return !arguments.source.isEmpty() || !arguments.target.isEmpty();
+    }
+
     private void function copyQueryState(
         required QueryBuilder source,
         required QueryBuilder target,
@@ -318,10 +325,14 @@ component {
         boolean shareAttachedQueries = false
     ) {
         arguments.target.setDistinct( arguments.source.getDistinct() );
-        arguments.target.setAggregate( cloneQueryStateValue( arguments.source, arguments.source.getAggregate() ) );
-        arguments.target.setColumns(
-            cloneQueryStateValue( arguments.source, arguments.source.getColumns(), arguments.shareAttachedQueries )
-        );
+        if ( needsCopy( arguments.source.getAggregate(), arguments.target.getAggregate() ) ) {
+            arguments.target.setAggregate( cloneQueryStateValue( arguments.source, arguments.source.getAggregate() ) );
+        }
+        if ( needsCopy( arguments.source.getColumns(), arguments.target.getColumns() ) ) {
+            arguments.target.setColumns(
+                cloneQueryStateValue( arguments.source, arguments.source.getColumns(), arguments.shareAttachedQueries )
+            );
+        }
         arguments.target.setTableName( cloneQueryStateValue( arguments.source, arguments.source.getTableName() ) );
         if ( !isNull( arguments.source.getForClause() ) ) {
             arguments.target.setForClause( cloneQueryStateValue( arguments.source, arguments.source.getForClause() ) );
@@ -329,49 +340,66 @@ component {
         arguments.target.setAlias( arguments.source.getAlias() );
         arguments.target.setLockType( arguments.source.getLockType() );
         arguments.target.setLockValue( arguments.source.getLockValue() );
-        var clonedJoins = [];
-        for ( var join in arguments.source.getJoins() ) {
-            clonedJoins.append(
-                cloneJoinClause(
-                    arguments.source,
-                    join,
-                    arguments.target,
-                    arguments.shareAttachedQueries
-                )
-            );
+        if ( needsCopy( arguments.source.getJoins(), arguments.target.getJoins() ) ) {
+            var clonedJoins = [];
+            for ( var join in arguments.source.getJoins() ) {
+                clonedJoins.append(
+                    cloneJoinClause(
+                        arguments.source,
+                        join,
+                        arguments.target,
+                        arguments.shareAttachedQueries
+                    )
+                );
+            }
+            arguments.target.setJoins( clonedJoins );
         }
-        arguments.target.setJoins( clonedJoins );
-        if ( arguments.includeWheres ) {
+        if ( arguments.includeWheres && needsCopy( arguments.source.getWheres(), arguments.target.getWheres() ) ) {
             arguments.target.setWheres(
                 cloneQueryStateValue( arguments.source, arguments.source.getWheres(), arguments.shareAttachedQueries )
             );
         }
-        arguments.target.setGroups( cloneQueryStateValue( arguments.source, arguments.source.getGroups() ) );
-        arguments.target.setHavings( cloneQueryStateValue( arguments.source, arguments.source.getHavings() ) );
-        arguments.target.setUnions(
-            cloneQueryStateValue( arguments.source, arguments.source.getUnions(), arguments.shareAttachedQueries )
-        );
-        if ( arguments.includeOrders ) {
+        if ( needsCopy( arguments.source.getGroups(), arguments.target.getGroups() ) ) {
+            arguments.target.setGroups( cloneQueryStateValue( arguments.source, arguments.source.getGroups() ) );
+        }
+        if ( needsCopy( arguments.source.getHavings(), arguments.target.getHavings() ) ) {
+            arguments.target.setHavings( cloneQueryStateValue( arguments.source, arguments.source.getHavings() ) );
+        }
+        if ( needsCopy( arguments.source.getUnions(), arguments.target.getUnions() ) ) {
+            arguments.target.setUnions(
+                cloneQueryStateValue( arguments.source, arguments.source.getUnions(), arguments.shareAttachedQueries )
+            );
+        }
+        if ( arguments.includeOrders && needsCopy( arguments.source.getOrders(), arguments.target.getOrders() ) ) {
             arguments.target.setOrders(
                 cloneQueryStateValue( arguments.source, arguments.source.getOrders(), arguments.shareAttachedQueries )
             );
         }
         // Hoisted CTEs must remain independent of the source graph.
-        arguments.target.setCommonTables( cloneQueryStateValue( arguments.source, arguments.source.getCommonTables() ) );
+        if ( needsCopy( arguments.source.getCommonTables(), arguments.target.getCommonTables() ) ) {
+            arguments.target.setCommonTables(
+                cloneQueryStateValue( arguments.source, arguments.source.getCommonTables() )
+            );
+        }
         if ( !isNull( arguments.source.getLimitValue() ) ) {
             arguments.target.setLimitValue( arguments.source.getLimitValue() );
         }
         if ( !isNull( arguments.source.getOffsetValue() ) ) {
             arguments.target.setOffsetValue( arguments.source.getOffsetValue() );
         }
-        arguments.target.setReturning( cloneQueryStateValue( arguments.source, arguments.source.getReturning() ) );
-        arguments.target.setUpdates( cloneQueryStateValue( arguments.source, arguments.source.getUpdates() ) );
+        if ( needsCopy( arguments.source.getReturning(), arguments.target.getReturning() ) ) {
+            arguments.target.setReturning( cloneQueryStateValue( arguments.source, arguments.source.getReturning() ) );
+        }
+        if ( needsCopy( arguments.source.getUpdates(), arguments.target.getUpdates() ) ) {
+            arguments.target.setUpdates( cloneQueryStateValue( arguments.source, arguments.source.getUpdates() ) );
+        }
         arguments.target.setGrammarCompiledFrom( arguments.source.getGrammarCompiledFrom() );
         arguments.target.setGrammarCompiledJoin( arguments.source.getGrammarCompiledJoin() );
 
         var sourceBindings = arguments.source.getRawBindings();
         for ( var bindingType in sourceBindings ) {
             if (
+                sourceBindings[ bindingType ].isEmpty() ||
                 ( !arguments.includeWheres && bindingType == "where" ) ||
                 ( !arguments.includeOrders && bindingType == "orderBy" )
             ) {
@@ -438,21 +466,24 @@ component {
                 arrayResize( clonedArray, arguments.value.len() );
             }
             for ( var i = 1; i <= arguments.value.len(); i++ ) {
-                if ( arrayIsDefined( arguments.value, i ) && !isNull( arguments.value[ i ] ) ) {
-                    clonedArray[ i ] = cloneQueryStateValue(
-                        arguments.source,
-                        arguments.value[ i ],
-                        arguments.shareAttachedQueries
-                    );
+                if ( !arrayIsDefined( arguments.value, i ) || isNull( arguments.value[ i ] ) ) {
+                    continue;
                 }
+                clonedArray[ i ] = isSimpleValue( arguments.value[ i ] )
+                 ? arguments.value[ i ]
+                 : cloneQueryStateValue( arguments.source, arguments.value[ i ], arguments.shareAttachedQueries );
             }
             return clonedArray;
         }
         if ( isStruct( arguments.value ) ) {
             var clonedStruct = {};
             for ( var key in arguments.value ) {
-                clonedStruct[ key ] = isNull( arguments.value[ key ] )
-                 ? javacast( "null", "" )
+                if ( isNull( arguments.value[ key ] ) ) {
+                    clonedStruct[ key ] = javacast( "null", "" );
+                    continue;
+                }
+                clonedStruct[ key ] = isSimpleValue( arguments.value[ key ] )
+                 ? arguments.value[ key ]
                  : cloneQueryStateValue( arguments.source, arguments.value[ key ], arguments.shareAttachedQueries );
             }
             return clonedStruct;

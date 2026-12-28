@@ -109,7 +109,7 @@ component {
                 values: arguments.values,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( bindings, "where" );
+        arguments.builder.addPreparedBindings( bindings, "where" );
         return arguments.builder;
     }
 
@@ -193,8 +193,8 @@ component {
             } );
 
         if ( !arguments.values.isEmpty() ) {
-            arguments.builder.addBindings( columnBindings, "where" );
-            arguments.builder.addBindings(
+            arguments.builder.addPreparedBindings( columnBindings, "where" );
+            arguments.builder.addPreparedBindings(
                 [
                     utils.extractBinding(
                         { value: serializeJSON( serializedValues ), cfsqltype: "LONGVARCHAR" },
@@ -224,7 +224,7 @@ component {
                 arguments.builder.getUtils().extractBinding( binding, arguments.builder.getGrammar() )
             );
         }
-        arguments.builder.addBindings( extractedWhereBindings, "where" );
+        arguments.builder.addPreparedBindings( extractedWhereBindings, "where" );
         arguments.builder.getWheres().append( { type: "raw", sql: arguments.sql, combinator: arguments.combinator } );
         return arguments.builder;
     }
@@ -273,7 +273,7 @@ component {
                 second: secondColumn,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( bindings, "where" );
+        arguments.builder.addPreparedBindings( bindings, "where" );
         return arguments.builder;
     }
 
@@ -324,7 +324,7 @@ component {
             arguments.builder
                 .getWheres()
                 .append( { type: "nested", query: arguments.query, combinator: arguments.combinator } );
-            arguments.builder.addBindings( arguments.query.getBindings(), "where" );
+            arguments.builder.addPreparedBindings( arguments.query.getBindings(), "where" );
         }
         return arguments.builder;
     }
@@ -367,7 +367,7 @@ component {
         var typedColumn = toColumnType( arguments.builder, arguments.column );
         var bindings = arguments.builder.extractColumnBindings( [ typedColumn ] );
         arguments.builder.getWheres().append( { type: type, column: typedColumn, combinator: arguments.combinator } );
-        arguments.builder.addBindings( bindings, "where" );
+        arguments.builder.addPreparedBindings( bindings, "where" );
         return arguments.builder;
     }
 
@@ -390,7 +390,7 @@ component {
 
         var type = arguments.negate ? "notNullSub" : "nullSub";
         arguments.builder.getWheres().append( { type: type, query: arguments.query, combinator: arguments.combinator } );
-        arguments.builder.addBindings( arguments.query.getBindings(), "where" );
+        arguments.builder.addPreparedBindings( arguments.query.getBindings(), "where" );
         return arguments.builder;
     }
 
@@ -452,6 +452,9 @@ component {
         ) {
             arguments.start = arguments.start.value;
         }
+        if ( !isNull( arguments.start ) && !isSimpleValue( arguments.start ) ) {
+            arguments.start = arguments.builder.getUtils().copyInputValue( arguments.start );
+        }
 
         if (
             !isNull( arguments.end ) &&
@@ -460,6 +463,9 @@ component {
             structKeyExists( arguments.end, "value" )
         ) {
             arguments.end = arguments.end.value;
+        }
+        if ( !isNull( arguments.end ) && !isSimpleValue( arguments.end ) ) {
+            arguments.end = arguments.builder.getUtils().copyInputValue( arguments.end );
         }
 
         arguments.builder
@@ -471,7 +477,7 @@ component {
                 end: isNull( arguments.end ) ? javacast( "null", "" ) : arguments.end,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( bindings, "where" );
+        arguments.builder.addPreparedBindings( bindings, "where" );
         return arguments.builder;
     }
 
@@ -495,8 +501,12 @@ component {
             var expressionBindings = arguments.builder.extractExpressionBindings( arguments.column );
             arguments.builder
                 .getHavings()
-                .append( { type: "raw", column: arguments.column, combinator: arguments.combinator } );
-            arguments.builder.addBindings( expressionBindings, "having" );
+                .append( {
+                    type: "raw",
+                    column: arguments.builder.getUtils().copyInputValue( arguments.column ),
+                    combinator: arguments.combinator
+                } );
+            arguments.builder.addPreparedBindings( expressionBindings, "having" );
             return arguments.builder;
         }
 
@@ -528,7 +538,7 @@ component {
                 value: isNull( arguments.value ) ? javacast( "null", "" ) : arguments.value,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( bindings, "having" );
+        arguments.builder.addPreparedBindings( bindings, "having" );
         return arguments.builder;
     }
 
@@ -579,7 +589,7 @@ component {
                     combinator: arguments.combinator,
                     type: "basic"
                 } );
-            arguments.builder.addBindings( binding, "where" );
+            arguments.builder.addPreparedBindings( binding, "where" );
             return arguments.builder;
         }
 
@@ -600,7 +610,7 @@ component {
                 combinator: arguments.combinator,
                 type: "basic"
             } );
-        arguments.builder.addBindings( bindings, "where" );
+        arguments.builder.addPreparedBindings( bindings, "where" );
         return arguments.builder;
     }
 
@@ -631,8 +641,8 @@ component {
                 query: arguments.query,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( columnBindings, "where" );
-        arguments.builder.addBindings( arguments.query.getBindings(), "where" );
+        arguments.builder.addPreparedBindings( columnBindings, "where" );
+        arguments.builder.addPreparedBindings( arguments.query.getBindings(), "where" );
         return arguments.builder;
     }
 
@@ -664,8 +674,8 @@ component {
                 query: arguments.query,
                 combinator: arguments.combinator
             } );
-        arguments.builder.addBindings( columnBindings, "where" );
-        arguments.builder.addBindings( arguments.query.getBindings(), "where" );
+        arguments.builder.addPreparedBindings( columnBindings, "where" );
+        arguments.builder.addPreparedBindings( arguments.query.getBindings(), "where" );
         return arguments.builder;
     }
 
@@ -681,7 +691,7 @@ component {
         arguments.query = arguments.builder.getQueryExecutor().snapshotBuilder( arguments.builder, arguments.query );
         var type = arguments.negate ? "notExists" : "exists";
         arguments.builder.getWheres().append( { type: type, query: arguments.query, combinator: arguments.combinator } );
-        arguments.builder.addBindings( arguments.query.getBindings(), "where" );
+        arguments.builder.addPreparedBindings( arguments.query.getBindings(), "where" );
         return arguments.builder;
     }
 

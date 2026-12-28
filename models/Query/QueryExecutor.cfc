@@ -201,7 +201,7 @@ component {
         );
         arguments.owner.setAlias( arguments.alias );
         arguments.owner.setGrammarCompiledFrom( true );
-        arguments.owner.addBindings( arguments.compiled.bindings, "from" );
+        arguments.owner.addPreparedBindings( arguments.compiled.bindings, "from" );
         return arguments.owner;
     }
 
@@ -243,7 +243,7 @@ component {
         var targetCommonTables = arguments.target.getCommonTables();
         targetCommonTables.append( arguments.source.getCommonTables(), true );
         arguments.target.setCommonTables( targetCommonTables );
-        arguments.target.addBindings( arguments.source.getRawBindings().commonTables, "commonTables" );
+        arguments.target.addPreparedBindings( arguments.source.getRawBindings().commonTables, "commonTables" );
 
         arguments.source.setCommonTables( [] );
         arguments.source.getRawBindings().commonTables = [];
@@ -450,7 +450,7 @@ component {
             ) {
                 continue;
             }
-            arguments.target.addBindings(
+            arguments.target.addPreparedBindings(
                 arguments.shareAttachedQueries && bindingType != "commonTables"
                  ? sourceBindings[ bindingType ]
                  : cloneQueryStateValue( arguments.source, sourceBindings[ bindingType ] ),
@@ -504,7 +504,7 @@ component {
                 cloneQueryStateValue( arguments.source, arguments.value.getBindings() )
             );
         }
-        if ( isObject( arguments.value ) ) {
+        if ( isObject( arguments.value ) || arguments.source.getUtils().isOpaqueValue( arguments.value ) ) {
             return arguments.value;
         }
         if ( isArray( arguments.value ) ) {

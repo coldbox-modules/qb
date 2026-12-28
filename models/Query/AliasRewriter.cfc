@@ -5,6 +5,9 @@
 component {
 
     public void function rewrite( required QueryBuilder builder, required string oldAlias, required string newAlias ) {
+        if ( arguments.builder.hasSharedClauses() ) {
+            arguments.builder.getQueryExecutor().detachClauses( arguments.builder );
+        }
         renameAliasesInColumns( argumentCollection = arguments );
         renameAliasesInJoins( argumentCollection = arguments );
         renameAliasesInWheres( argumentCollection = arguments );

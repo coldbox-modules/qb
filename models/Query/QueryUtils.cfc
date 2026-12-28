@@ -39,6 +39,9 @@ component singleton displayname="QueryUtils" accessors="true" {
      */
     property name="throwOnUnsafeNumericInference" default="false";
 
+    // Subclasses may supply their own init() without calling super.
+    variables.sharedCollaborators = createObject( "java", "java.util.concurrent.ConcurrentHashMap" ).init();
+
     variables.numericValueTypes = {
         "AtomicInteger": true,
         "AtomicLong": true,
@@ -1264,6 +1267,47 @@ component singleton displayname="QueryUtils" accessors="true" {
             }
         }
         return true;
+    }
+
+    /**
+     * Internal. Publish only fully constructed, stateless collaborators. A concurrent
+     * first use may create two instances, but both callers get the same winner.
+     */
+    public any function getSharedCollaborator(
+        required string name,
+        boolean operators = true,
+        boolean columns = false,
+        boolean returnType = false
+    ) {
+        var key = arguments.name;
+        if ( arguments.name == "QueryValidator" ) {
+            key &= "_#arguments.operators ? 1 : 0#_#arguments.columns ? 1 : 0#_#arguments.returnType ? 1 : 0#";
+        }
+        var cached = variables.sharedCollaborators.get( key );
+        if ( !isNull( cached ) ) {
+            return cached;
+        }
+
+        switch ( arguments.name ) {
+            case "QueryValidator":
+                var collaborator = new qb.models.Query.QueryValidator(
+                    arguments.operators,
+                    arguments.columns,
+                    arguments.returnType
+                );
+                break;
+            case "PredicateClause":
+            case "QueryExecutor":
+            case "JoinClauseManager":
+            case "AliasRewriter":
+            case "JsonQueryClause":
+                var collaborator = createObject( "component", "qb.models.Query.#arguments.name#" );
+                break;
+            default:
+                throw( type = "QBInvalidCollaborator", message = "Unknown query collaborator [#arguments.name#]." );
+        }
+        variables.sharedCollaborators.putIfAbsent( key, collaborator );
+        return variables.sharedCollaborators.get( key );
     }
 
     private boolean function isBoxLang() {

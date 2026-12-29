@@ -177,6 +177,24 @@ Formatter factories can also be WireBox mapping names or components with a `toFo
 Here's a gist with an example of the powerful models you can create with this!
 https://gist.github.com/elpete/80d641b98025f16059f6476561d88202
 
+## PostgreSQL Lowercase Identifiers
+
+qb quotes every table, column and alias it generates, and PostgreSQL keeps a quoted name exactly as written. A migration that creates `"FK_siteID"` makes a column that plain SQL, HQL or an ORM mapping can only reach by quoting it again, because PostgreSQL folds the unquoted `FK_siteID` to `fk_siteid`.
+
+The `PostgresLowercaseGrammar` lowercases every identifier before quoting it, so quoted and unquoted names agree. Select it instead of the auto discovered grammar, and only when the database is PostgreSQL:
+
+```js
+moduleSettings = {
+    qb : { defaultGrammar : "PostgresLowercaseGrammar@qb" }
+};
+```
+
+Things to know:
+
+- Aliases are lowercased too, so `select( "firstName" )` returns a column named `firstname`.
+- `hasTable` and `hasColumn` look up the lowercase names.
+- Tables and columns that already exist with mixed case, created with the regular `PostgresGrammar`, are not found anymore. Rename them to lowercase first.
+
 ## SQLite Datasource Setup
 
 To use the SQLite grammar for qb you will need to setup a datasource that connects to a SQLite database.

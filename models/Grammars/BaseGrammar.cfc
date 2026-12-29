@@ -38,6 +38,17 @@ component displayname="Grammar" accessors="true" singleton {
      */
     this.parameterLimit = 0;
 
+    // Columns emit SELECT even when empty. SQL Server also needs orders for OFFSET.
+    variables.optionalSelectComponents = {
+        commonTables: true,
+        aggregate: true,
+        joins: true,
+        wheres: true,
+        groups: true,
+        havings: true,
+        unions: true
+    };
+
     /**
      * The different components of a select statement in the order of compilation.
      */
@@ -280,7 +291,10 @@ component displayname="Grammar" accessors="true" singleton {
                     .isEmpty()
             ) {
                 var aggregate = queryToCompile.getAggregate();
-                var unionQuery = queryToCompile.clone().setAggregate( {} );
+                var unionQuery = queryToCompile
+                    .getQueryExecutor()
+                    .cloneBuilder( queryToCompile )
+                    .setAggregate( {} );
                 queryToCompile = queryToCompile
                     .getQueryExecutor()
                     .attachDerivedTableSnapshot(
@@ -299,8 +313,11 @@ component displayname="Grammar" accessors="true" singleton {
                 ) {
                     continue;
                 }
-                var func = variables[ "compile#component#" ];
                 var args = { "query": queryToCompile, "#component#": invoke( queryToCompile, "get" & component ) };
+                if ( structKeyExists( variables.optionalSelectComponents, component ) && args[ component ].isEmpty() ) {
+                    continue;
+                }
+                var func = variables[ "compile#component#" ];
                 arrayAppend( sql, func( argumentCollection = args ) );
             }
 
@@ -1472,6 +1489,9 @@ component displayname="Grammar" accessors="true" singleton {
             !find( chr( 13 ), tableValue ) &&
             variables.utils.isNotSubQuery( tableValue )
         ) {
+            if ( len( tableValue ) && !find( ".", tableValue ) ) {
+                return wrapValue( getTablePrefix() & tableValue );
+            }
             var simpleTableParts = tableValue.listToArray( "." );
             var wrappedSimpleTableParts = [];
             for ( var simpleTableIndex = 1; simpleTableIndex <= simpleTableParts.len(); simpleTableIndex++ ) {
@@ -1580,6 +1600,9 @@ component displayname="Grammar" accessors="true" singleton {
             !find( chr( 12 ), columnValue ) &&
             !find( chr( 13 ), columnValue )
         ) {
+            if ( len( columnValue ) && !find( ".", columnValue ) ) {
+                return wrapValue( columnValue );
+            }
             var simpleColumnParts = [];
             for ( var simpleColumnPart in columnValue.listToArray( "." ) ) {
                 simpleColumnParts.append( wrapValue( simpleColumnPart ) );

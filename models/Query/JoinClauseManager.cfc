@@ -200,7 +200,7 @@ component {
                 return arguments.builder;
             }
 
-            arguments.builder.addBindings( compiled.bindings, "join" );
+            arguments.builder.addPreparedBindings( compiled.bindings, "join" );
             arguments.builder.getJoins().append( join );
             arguments.builder.setGrammarCompiledJoin( true );
             return arguments.builder;
@@ -249,7 +249,7 @@ component {
     private QueryBuilder function attachJoin( required QueryBuilder builder, required JoinClause join ) {
         var bindings = getJoinBindings( arguments.builder, arguments.join );
         arguments.builder.getJoins().append( arguments.join );
-        arguments.builder.addBindings( bindings, "join" );
+        arguments.builder.addPreparedBindings( bindings, "join" );
         return arguments.builder;
     }
 

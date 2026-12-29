@@ -4,9 +4,9 @@
  */
 component accessors="true" {
 
-    property name="validateOperatorsAndCombinators" type="boolean";
-    property name="validateDuplicateSelectColumns" type="boolean";
-    property name="validateQueryExecuteReturnType" type="boolean";
+    property name="validateOperatorsAndCombinators" type="boolean" setter="false";
+    property name="validateDuplicateSelectColumns" type="boolean" setter="false";
+    property name="validateQueryExecuteReturnType" type="boolean" setter="false";
 
     variables.operators = [
         "=",

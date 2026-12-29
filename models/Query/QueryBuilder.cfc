@@ -360,6 +360,38 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         return this;
     }
 
+    /**
+     * Internal. Starts an empty builder with another builder's configuration.
+     */
+    public QueryBuilder function inheritConfiguration(
+        required QueryBuilder source,
+        paginationCollector = new cbpaginator.models.Pagination()
+    ) {
+        variables.collaborators = {};
+        variables.grammar = arguments.source.getGrammar();
+        variables.utils = arguments.source.getUtils();
+        variables.preventDuplicateJoins = arguments.source.getPreventDuplicateJoins();
+        variables.validateOperatorsAndCombinators = arguments.source.getValidateOperatorsAndCombinators();
+        variables.validateDuplicateSelectColumns = arguments.source.getValidateDuplicateSelectColumns();
+        variables.validateQueryExecuteReturnType = arguments.source.getValidateQueryExecuteReturnType();
+        variables.returnFormatterRegistry = arguments.source.getReturnFormatterRegistry();
+        setReturnFormat( arguments.source.getReturnFormat() );
+        variables.sqlCommenter = arguments.source.getSqlCommenter();
+        variables.collectQueryLog = arguments.source.getCollectQueryLog();
+        variables.shouldMaxRowsOverrideToAll = arguments.source.getShouldMaxRowsOverrideToAll();
+        variables.paginationCollector = arguments.paginationCollector;
+        variables.columnFormatter = arguments.source.getColumnFormatter();
+        if ( isNull( variables.columnFormatter ) ) {
+            variables.columnFormatter = identityColumnFormatter;
+        }
+        variables.parentQuery = arguments.source.getParentQuery();
+        variables.defaultOptions = {};
+        mergeDefaultOptions( arguments.source.getDefaultOptions() );
+        setDefaultValues();
+        variables.shouldWrapValues = arguments.source.getShouldWrapValues();
+        return this;
+    }
+
     private any function identityColumnFormatter( required any column ) {
         return arguments.column;
     }
@@ -403,18 +435,14 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      */
     package any function getCollaborator( required string name ) {
         if ( !variables.collaborators.keyExists( arguments.name ) ) {
-            if ( arguments.name == "QueryValidator" ) {
-                variables.collaborators[ arguments.name ] = new qb.models.Query.QueryValidator(
-                    validateOperatorsAndCombinators = getValidateOperatorsAndCombinators(),
-                    validateDuplicateSelectColumns = getValidateDuplicateSelectColumns(),
-                    validateQueryExecuteReturnType = getValidateQueryExecuteReturnType()
-                );
-            } else {
-                variables.collaborators[ arguments.name ] = createObject(
-                    "component",
-                    "qb.models.Query.#arguments.name#"
-                );
-            }
+            variables.collaborators[ arguments.name ] = arguments.name == "QueryValidator"
+             ? getUtils().getSharedCollaborator(
+                arguments.name,
+                getValidateOperatorsAndCombinators(),
+                getValidateDuplicateSelectColumns(),
+                getValidateQueryExecuteReturnType()
+            )
+             : getUtils().getSharedCollaborator( arguments.name );
         }
         return variables.collaborators[ arguments.name ];
     }
@@ -434,6 +462,8 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return void
      */
     private void function setDefaultValues() {
+        variables.attachedSnapshot = false;
+        variables.clausesShared = false;
         variables.distinct = false;
         variables.aggregate = {};
         variables.columns = [ { "type": "simple", "value": "*" } ];
@@ -516,7 +546,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      */
     package PredicateClause function getPredicateClause() {
         if ( !variables.keyExists( "predicateClause" ) ) {
-            variables.predicateClause = new qb.models.Query.PredicateClause();
+            variables.predicateClause = getUtils().getSharedCollaborator( "PredicateClause" );
         }
         return variables.predicateClause;
     }
@@ -569,7 +599,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         var newBindings = extractColumnBindings( newColumns );
         clearBindings( only = [ "select" ] );
         variables.columns = newColumns;
-        addBindings( newBindings, "select" );
+        addPreparedBindings( newBindings, "select" );
         return this;
     }
 
@@ -578,7 +608,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * This bridge is public so collaborators can operate on QueryBuilder subclasses.
      */
     public void function addColumnBindings( required array columns, required string type ) {
-        addBindings( extractColumnBindings( arguments.columns ), arguments.type );
+        addPreparedBindings( extractColumnBindings( arguments.columns ), arguments.type );
     }
 
     /**
@@ -603,7 +633,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
             }
             return { "type": "simple", "value": arguments.column };
         } else if ( getUtils().isExpression( arguments.column ) ) {
-            return { "type": "raw", "value": arguments.column };
+            return { "type": "raw", "value": getUtils().copyInputValue( arguments.column ) };
         } else if ( getUtils().isBuilder( arguments.column ) ) {
             return { "type": "builder", "value": arguments.column };
         } else if (
@@ -612,7 +642,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
                 "value"
             )
         ) {
-            return arguments.column;
+            return getUtils().copyInputValue( arguments.column );
         } else {
             throw(
                 type = "QBInvalidColumn",
@@ -735,7 +765,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         }
         arguments.query = getCollaborator( "QueryExecutor" ).snapshotBuilder( this, arguments.query );
         variables.columns.append( { "type": "builder", "value": arguments.query, "alias": arguments.alias } );
-        addBindings( arguments.query.getBindings(), "select" );
+        addPreparedBindings( arguments.query.getBindings(), "select" );
         return this;
     }
 
@@ -771,7 +801,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
         arrayAppend( selectedColumns, newColumns, true );
         variables.columns = selectedColumns;
-        addBindings( newBindings, "select" );
+        addPreparedBindings( newBindings, "select" );
         return this;
     }
 
@@ -869,7 +899,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
             parseIntoTableAndAlias( arguments.from );
         } else {
             variables.tableName = arguments.from;
-            addBindings( fromBindings, "from" );
+            addPreparedBindings( fromBindings, "from" );
         }
 
         return this;
@@ -1988,7 +2018,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         var groupBys = normalizeColumns( arguments.groups );
         var groupBindings = extractColumnBindings( groupBys );
         variables.groups.append( groupBys, true );
-        addBindings( groupBindings, "groupBy" );
+        addPreparedBindings( groupBindings, "groupBy" );
         return this;
     }
 
@@ -2147,8 +2177,8 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         // ex: "DATE(created_at)" -- RAW expression
         if ( getUtils().isExpression( column ) ) {
             var expressionBindings = extractExpressionBindings( column );
-            variables.orders.append( { direction: "raw", column: column } );
-            addBindings( expressionBindings, "orderBy" );
+            variables.orders.append( { direction: "raw", column: getUtils().copyInputValue( column ) } );
+            addPreparedBindings( expressionBindings, "orderBy" );
             return this;
         }
 
@@ -2176,8 +2206,8 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
             // as long as the struct provided contains the column keyName then we can append it. If the direction column is omitted we will assume direction argument's value
             if ( getUtils().isExpression( column.column ) ) {
                 var expressionBindings = extractExpressionBindings( column.column );
-                variables.orders.append( { direction: "raw", column: column.column } );
-                addBindings( expressionBindings, "orderBy" );
+                variables.orders.append( { direction: "raw", column: getUtils().copyInputValue( column.column ) } );
+                addPreparedBindings( expressionBindings, "orderBy" );
             } else {
                 var dir = (
                     structKeyExists( column, "direction" ) && arrayFindNoCase( variables.directions, column.direction )
@@ -2304,7 +2334,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         arguments.query = getCollaborator( "QueryExecutor" ).snapshotBuilder( this, arguments.query );
 
         variables.orders.append( { direction: arguments.direction, query: arguments.query } );
-        addBindings( arguments.query.getBindings(), "orderBy" );
+        addPreparedBindings( arguments.query.getBindings(), "orderBy" );
         return this;
     }
 
@@ -2383,7 +2413,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         variables.unions.append( { query: arguments.input, all: arguments.all } );
 
         // track the bindings for the CTE
-        addBindings( arguments.input.getBindings(), "union" );
+        addPreparedBindings( arguments.input.getBindings(), "union" );
 
         return this;
     }
@@ -2445,7 +2475,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         );
 
         // track the bindings for the CTE
-        addBindings( arguments.input.getBindings(), "commonTables" );
+        addPreparedBindings( arguments.input.getBindings(), "commonTables" );
 
         return this;
     }
@@ -2767,7 +2797,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
                 if ( getGrammar().supportsBulkInsert() ) {
                     var bulkInsert = getGrammar().prepareBulkInsert( this, batch, arguments.sqlTypes );
-                    addBindings( [ bulkInsert.binding ], "insert" );
+                    addPreparedBindings( [ bulkInsert.binding ], "insert" );
                     var sql = withGrammarWrapping(
                         "compileBulkInsert",
                         { "query": this, "columns": bulkInsert.columns }
@@ -2779,7 +2809,8 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
                         clearBindings( only = [ "insert" ] );
                     }
                 } else {
-                    var batchQuery = getCollaborator( "QueryExecutor" ).prepareInternalExecutionBuilder( this, clone() );
+                    var executor = getQueryExecutor();
+                    var batchQuery = executor.prepareInternalExecutionBuilder( this, executor.cloneBuilder( this ) );
                     results.append(
                         batchQuery.insert( values = batch, options = arguments.options, toSql = arguments.toSql )
                     );
@@ -3100,7 +3131,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
             if ( !isNull( arguments.source ) ) {
                 arguments.source = getCollaborator( "QueryExecutor" ).snapshotBuilder( this, arguments.source );
-                addBindings( arguments.source.getBindings(), "insert" );
+                addPreparedBindings( arguments.source.getBindings(), "insert" );
             }
 
             if ( !isArray( arguments.values ) ) {
@@ -3159,7 +3190,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
             if ( isStruct( arguments.values[ 1 ] ) ) {
                 var bindingData = buildInsertBindingData( arguments.values, columns );
                 newInsertBindings = bindingData.rows;
-                addBindings( bindingData.flattened, "insert" );
+                addPreparedBindings( bindingData.flattened, "insert" );
             }
 
             if ( isStruct( arguments.update ) ) {
@@ -3168,7 +3199,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
                         isNull( arguments.update[ column.original ] ) ||
                         getUtils().isNotExpression( arguments.update[ column.original ] )
                     ) {
-                        addBindings(
+                        addPreparedBindings(
                             getUtils().extractBinding(
                                 isNull( arguments.update[ column.original ] )
                                  ? javacast( "null", "" )
@@ -3194,7 +3225,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
                     this,
                     arguments.deleteUnmatched
                 );
-                addBindings( arguments.deleteUnmatched.getBindings(), "insert" );
+                addPreparedBindings( arguments.deleteUnmatched.getBindings(), "insert" );
             }
 
             typeColumnDefinitions( columns );
@@ -3328,6 +3359,13 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return qb.models.Query.QueryBuilder
      */
     public QueryBuilder function addBindings( required any newBindings, string type = "where" ) {
+        return addPreparedBindings( getUtils().copyInputValue( arguments.newBindings ), arguments.type );
+    }
+
+    /**
+     * Internal. Append already extracted bindings without copying their values a second time.
+     */
+    public QueryBuilder function addPreparedBindings( required any newBindings, string type = "where" ) {
         if ( isArray( arguments.newBindings ) ) {
             variables.bindings[ arguments.type ].append( arguments.newBindings, true );
         } else {
@@ -3361,7 +3399,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * Adds normalized bindings carried by an Expression to a binding group.
      */
     public QueryBuilder function addExpressionBindings( required any expression, required string type ) {
-        addBindings( extractExpressionBindings( arguments.expression ), arguments.type );
+        addPreparedBindings( extractExpressionBindings( arguments.expression ), arguments.type );
         return this;
     }
 
@@ -3376,7 +3414,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         var bindingsByType = arguments.qb.getRawBindings();
         for ( var type in bindingsByType ) {
             var bindings = bindingsByType[ type ];
-            addBindings( bindings, type );
+            addPreparedBindings( bindings, type );
         }
 
         return this;
@@ -3601,11 +3639,10 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return      boolean
      */
     public any function exists( struct options = {}, boolean toSQL = false ) {
-        var existsSource = clone().setLimitValue( 1 );
-        var existsQuery = getCollaborator( "QueryExecutor" )
-            .prepareInternalExecutionBuilder( this, newQuery() )
-            .clearFrom();
-        getCollaborator( "QueryExecutor" ).hoistNestedCommonTables( existsSource, existsQuery );
+        var executor = getQueryExecutor();
+        var existsSource = executor.cloneBuilder( this ).setLimitValue( 1 );
+        var existsQuery = executor.prepareInternalExecutionBuilder( this, newQuery() ).clearFrom();
+        executor.hoistNestedCommonTables( existsSource, existsQuery );
         var existsSql = withGrammarWrapping( "compileSelect", { "query": existsSource } );
         existsQuery.selectRaw(
             "CASE WHEN EXISTS (#existsSql#) THEN 1 ELSE 0 END AS aggregate",
@@ -3986,6 +4023,33 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     \*******************************************************************************/
 
     /**
+     * Internal. Shared clause definitions must be detached before an in-place rewrite.
+     */
+    public boolean function hasSharedClauses() {
+        return variables.clausesShared;
+    }
+
+    public QueryBuilder function setClausesShared( required boolean shared ) {
+        variables.clausesShared = arguments.shared;
+        return this;
+    }
+
+    /**
+     * Internal. Only snapshots owned by a containing query can be shared on attachment.
+     */
+    public boolean function isAttachedSnapshot() {
+        return variables.attachedSnapshot;
+    }
+
+    /**
+     * Internal. Marks a detached copy for use as a nested query.
+     */
+    public QueryBuilder function markAttachedSnapshot() {
+        variables.attachedSnapshot = true;
+        return this;
+    }
+
+    /**
      * Returns whether the object is a JoinClause.
      * This exists because isInstanceOf is super slow!
      *
@@ -4001,35 +4065,17 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return qb.models.Query.QueryBuilder
      */
     public QueryBuilder function newQuery() {
-        var query = new qb.models.Query.QueryBuilder(
-            grammar = getGrammar(),
-            utils = getUtils(),
-            returnFormat = getReturnFormat(),
-            returnFormatterRegistry = getReturnFormatterRegistry(),
-            preventDuplicateJoins = getPreventDuplicateJoins(),
-            validateOperatorsAndCombinators = getValidateOperatorsAndCombinators(),
-            paginationCollector = isNull( variables.paginationCollector ) ? javacast( "null", "" ) : variables.paginationCollector,
-            columnFormatter = isNull( getColumnFormatter() ) ? javacast( "null", "" ) : getColumnFormatter(),
-            parentQuery = isNull( getParentQuery() ) ? javacast( "null", "" ) : getParentQuery(),
-            defaultOptions = getDefaultOptions(),
-            sqlCommenter = getSqlCommenter(),
-            shouldMaxRowsOverrideToAll = getShouldMaxRowsOverrideToAll(),
-            validateDuplicateSelectColumns = getValidateDuplicateSelectColumns(),
-            validateQueryExecuteReturnType = getValidateQueryExecuteReturnType(),
-            collectQueryLog = getCollectQueryLog()
+        // Pass the collector through the same argument default as init() for engines
+        // that treat an explicit null as an omitted argument.
+        return createObject( "component", "qb.models.Query.QueryBuilder" ).inheritConfiguration(
+            this,
+            isNull( variables.paginationCollector ) ? javacast( "null", "" ) : variables.paginationCollector
         );
-        if ( !isNull( getShouldWrapValues() ) ) {
-            if ( getShouldWrapValues() ) {
-                query.withWrappingValues();
-            } else {
-                query.withoutWrappingValues();
-            }
-        }
-        return query;
     }
 
     /**
-     * Clones the current query into a new query instance.
+     * Clones the current query. Changes through builder methods are isolated.
+     * Internal bindings and clauses reached through getters are shared and read-only.
      *
      * @return qb.models.Query.QueryBuilder
      */
@@ -4039,7 +4085,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
     /**
      * Clones all query state except the root WHERE predicates and their bindings.
-     * Nested queries retained in projections, joins, and other clauses remain isolated.
+     * As with clone(), shared clauses are detached before alias rewrites.
      */
     public QueryBuilder function cloneWithoutWheres() {
         return getCollaborator( "QueryExecutor" ).cloneBuilder( this, false );

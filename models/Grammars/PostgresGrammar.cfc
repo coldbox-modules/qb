@@ -1,5 +1,7 @@
 component extends="qb.models.Grammars.BaseGrammar" singleton {
 
+    variables.identifierFold = "lower";
+
     public boolean function supportsReturningRowsOnInsert() {
         return true;
     }
@@ -665,7 +667,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
             var tables = getAllTableNames( options, schema );
             var wrappedTables = [];
             for ( var table in tables ) {
-                wrappedTables.append( wrapTable( table ) );
+                wrappedTables.append( variables.nativeIdentifiers ? table : wrapTable( table ) );
             }
             var statements = [];
             if ( !arrayIsEmpty( tables ) ) {
@@ -678,7 +680,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
             // This avoids search_path ambiguity and JDBC parsing WITH in timestamp type aliases.
             var routines = runQuery(
                 "SELECT format('DROP %s IF EXISTS %I.%I(%s) CASCADE', CASE WHEN p.prokind = 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END, n.nspname, p.proname, COALESCE((SELECT string_agg(format('%I.%I', tn.nspname, t.typname), ', ' ORDER BY a.position) FROM generate_subscripts(p.proargtypes, 1) a(position) JOIN pg_type t ON t.oid = p.proargtypes[a.position] JOIN pg_namespace tn ON tn.oid = t.typnamespace), '')) AS drop_statement FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = ? AND p.prokind IN ('f', 'p', 'w') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = CAST('pg_proc' AS regclass) AND d.objid = p.oid AND d.refclassid = CAST('pg_extension' AS regclass) AND d.deptype = 'e') ORDER BY p.oid",
-                [ arguments.schema == "" ? "public" : arguments.schema ],
+                [ getCatalogSchema( arguments.schema ) ],
                 arguments.options,
                 "query"
             );
@@ -693,20 +695,33 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         }
     }
 
+    private string function getCatalogSchema( required string schema ) {
+        if ( arguments.schema == "" ) {
+            return "public";
+        }
+        return variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( arguments.schema ) : arguments.schema;
+    }
+
     function getAllTableNames( options, schema = "" ) {
-        var effectiveSchema = arguments.schema == "" ? "public" : arguments.schema;
-        var sql = "SELECT #wrapColumn( { "type": "simple", "value": "table_name" } )# FROM #wrapTable( "information_schema.tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_schema" } )# = ? AND #wrapColumn( { "type": "simple", "value": "table_type" } )# = 'BASE TABLE'";
+        var effectiveSchema = getCatalogSchema( arguments.schema );
+        var sql = "SELECT #wrapColumn( { "type": "simple", "value": "table_name" } )# FROM #wrapCatalogTable( "information_schema.tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_schema" } )# = ? AND #wrapColumn( { "type": "simple", "value": "table_type" } )# = 'BASE TABLE'";
         var args = [ effectiveSchema ];
         var tablesQuery = runQuery( sql, args, options, "query" );
         var tables = [];
         for ( var table in tablesQuery ) {
-            arrayAppend( tables, "#effectiveSchema#.#table[ "table_name" ]#" );
+            if ( variables.nativeIdentifiers ) {
+                tables.append(
+                    quoteCatalogIdentifier( effectiveSchema ) & "." & quoteCatalogIdentifier( table[ "table_name" ] )
+                );
+            } else {
+                tables.append( "#effectiveSchema#.#table[ "table_name" ]#" );
+            }
         }
         return tables;
     }
 
     function compileTableExists( tableName, schemaName = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "information_schema.tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ?";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "information_schema.tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ?";
         if ( schemaName != "" ) {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "table_schema" } )# = ?";
         }

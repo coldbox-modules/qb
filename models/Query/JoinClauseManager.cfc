@@ -116,7 +116,7 @@ component {
             var compiled = executor.compileSubquery( arguments.builder, arguments.input );
 
             var table = arguments.builder.raw(
-                arguments.builder.getGrammar().wrapTable( "(#compiled.sql#) AS #arguments.alias#" ),
+                executor.wrapDerivedTable( arguments.builder, compiled.sql, arguments.alias ),
                 compiled.bindings
             );
 
@@ -225,7 +225,7 @@ component {
             var compiled = executor.compileSubquery( arguments.builder, arguments.input );
 
             var table = arguments.builder.raw(
-                arguments.builder.getGrammar().wrapTable( "(#compiled.sql#) AS #arguments.alias#" ),
+                executor.wrapDerivedTable( arguments.builder, compiled.sql, arguments.alias ),
                 compiled.bindings
             );
 

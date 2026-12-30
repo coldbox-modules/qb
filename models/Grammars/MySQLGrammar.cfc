@@ -1,5 +1,7 @@
 component extends="qb.models.Grammars.BaseGrammar" singleton {
 
+    variables.allowBackticks = true;
+
     public string function compileUpdate(
         required QueryBuilder query,
         required array columns,
@@ -96,20 +98,27 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         }
 
         var normalizedValue = toString( arguments.value );
-        if (
-            len( normalizedValue ) >= 2 &&
-            left( normalizedValue, 1 ) == """" &&
-            right( normalizedValue, 1 ) == """"
-        ) {
-            normalizedValue = mid( normalizedValue, 2, len( normalizedValue ) - 2 );
-        }
         var quote = chr( 96 );
-        if (
-            len( normalizedValue ) >= 2 &&
-            left( normalizedValue, 1 ) == quote &&
-            right( normalizedValue, 1 ) == quote
-        ) {
-            normalizedValue = mid( normalizedValue, 2, len( normalizedValue ) - 2 );
+        if ( variables.nativeIdentifiers ) {
+            if ( !findOneOf( """'`[]", normalizedValue ) ) {
+                return "`#normalizedValue#`";
+            }
+            normalizedValue = variables.identifierParser.resolve( normalizedValue, variables.identifierFold );
+        } else {
+            if (
+                len( normalizedValue ) >= 2 &&
+                left( normalizedValue, 1 ) == """" &&
+                right( normalizedValue, 1 ) == """"
+            ) {
+                normalizedValue = mid( normalizedValue, 2, len( normalizedValue ) - 2 );
+            }
+            if (
+                len( normalizedValue ) >= 2 &&
+                left( normalizedValue, 1 ) == quote &&
+                right( normalizedValue, 1 ) == quote
+            ) {
+                normalizedValue = mid( normalizedValue, 2, len( normalizedValue ) - 2 );
+            }
         }
         normalizedValue = replace(
             normalizedValue,
@@ -140,7 +149,11 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
             }
 
             var destinationTable = arguments.commandParameters.to;
-            if ( listLen( destinationTable, "." ) == 1 && listLen( blueprint.getTable(), "." ) > 1 ) {
+            if ( variables.nativeIdentifiers ) {
+                if ( !getIdentifierParser().findOutside( destinationTable, "." ) ) {
+                    destinationTable = qualifyObjectNameForTable( blueprint.getTable(), destinationTable );
+                }
+            } else if ( listLen( destinationTable, "." ) == 1 && listLen( blueprint.getTable(), "." ) > 1 ) {
                 destinationTable = listDeleteAt( blueprint.getTable(), listLen( blueprint.getTable(), "." ), "." ) & "." & destinationTable;
             }
 
@@ -182,7 +195,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
             var tables = getAllTableNames( options, schema );
             var wrappedTables = [];
             for ( var table in tables ) {
-                wrappedTables.append( wrapTable( table ) );
+                wrappedTables.append( variables.nativeIdentifiers ? table : wrapTable( table ) );
             }
             var tableList = wrappedTables.toList( ", " );
 
@@ -206,8 +219,24 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         }
     }
 
+    public string function quoteCatalogIdentifier( required string value ) {
+        var tick = chr( 96 );
+        return tick & replace(
+            arguments.value,
+            tick,
+            tick & tick,
+            "all"
+        ) & tick;
+    }
+
     function getAllTableNames( options, schema = "" ) {
-        var schemaClause = arguments.schema == "" ? "" : " FROM #wrapValue( arguments.schema )#";
+        var schemaName = arguments.schema;
+        if ( variables.nativeIdentifiers && schemaName != "" ) {
+            schemaName = quoteCatalogIdentifier( prepareSchemaIdentifierForLookup( schemaName ) );
+        }
+        var schemaClause = schemaName == "" ? "" : " FROM " & (
+            variables.nativeIdentifiers ? schemaName : wrapValue( schemaName )
+        );
         var tablesQuery = runQuery(
             "SHOW FULL TABLES#schemaClause# WHERE table_type = 'BASE TABLE'",
             {},
@@ -222,10 +251,10 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         }
         var tables = [];
         for ( var table in tablesQuery ) {
-            arrayAppend(
-                tables,
-                arguments.schema == "" ? table[ columnName ] : "#arguments.schema#.#table[ columnName ]#"
-            );
+            var tableName = variables.nativeIdentifiers ? quoteCatalogIdentifier( table[ columnName ] ) : table[
+                columnName
+            ];
+            tables.append( schemaName == "" ? tableName : "#schemaName#.#tableName#" );
         }
         return tables;
     }
@@ -374,7 +403,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
                 hasJoins
                  ? (
                     query.getAlias() != ""
-                     ? wrapAlias( getTablePrefix() & query.getAlias() )
+                     ? wrapAlias( prefixIdentifier( query.getAlias() ) )
                      : wrapTable( query.getTableName(), false )
                 )
                  : "",

@@ -3,6 +3,7 @@ component singleton {
     property name="wirebox" inject="wirebox";
     property name="grammar";
     property name="shouldWrapValues";
+    variables.identifierMode = "legacy";
 
     function autoDiscoverGrammar() {
         cfdbinfo( type = "Version", name = "local.dbInfo" );
@@ -43,12 +44,40 @@ component singleton {
         return this;
     }
 
+    public string function getIdentifierMode() {
+        return variables.identifierMode;
+    }
+
+    public AutoDiscover function setIdentifierMode( required string identifierMode ) {
+        if ( arguments.identifierMode != "native" && arguments.identifierMode != "legacy" ) {
+            throw( type = "QBInvalidIdentifierMode", message = "identifierMode must be 'legacy' or 'native'." );
+        }
+        if ( structKeyExists( variables, "grammar" ) && !isNull( variables.grammar ) ) {
+            applyIdentifierMode( variables.grammar, arguments.identifierMode );
+        }
+        variables.identifierMode = lCase( arguments.identifierMode );
+        return this;
+    }
+
+    private void function applyIdentifierMode( required any grammar, required string identifierMode ) {
+        if ( structKeyExists( arguments.grammar, "setIdentifierMode" ) ) {
+            arguments.grammar.setIdentifierMode( arguments.identifierMode );
+        } else if ( arguments.identifierMode != "legacy" ) {
+            throw(
+                type = "QBUnsupportedIdentifierMode",
+                message = "The discovered grammar must implement setIdentifierMode to opt into native identifiers."
+            );
+        }
+    }
+
     public any function getResolvedGrammar() {
         if ( !structKeyExists( variables, "grammar" ) || isNull( variables.grammar ) ) {
-            variables.grammar = autoDiscoverGrammar();
+            var resolvedGrammar = autoDiscoverGrammar();
             if ( structKeyExists( variables, "shouldWrapValues" ) && !isNull( variables.shouldWrapValues ) ) {
-                variables.grammar.setShouldWrapValues( variables.shouldWrapValues );
+                resolvedGrammar.setShouldWrapValues( variables.shouldWrapValues );
             }
+            applyIdentifierMode( resolvedGrammar, variables.identifierMode );
+            variables.grammar = resolvedGrammar;
         }
         return variables.grammar;
     }

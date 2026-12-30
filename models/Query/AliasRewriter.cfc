@@ -75,10 +75,14 @@ component {
     ) {
         var nestedAlias = arguments.query.getAlias();
         var nestedTable = arguments.query.getTableName();
-        var shadowsAlias = compareNoCase( nestedAlias, arguments.oldAlias ) == 0;
+        var shadowsAlias = aliasesMatch( arguments.builder, nestedAlias, arguments.oldAlias );
 
         if ( !shadowsAlias && nestedAlias == "" && isSimpleValue( nestedTable ) ) {
-            shadowsAlias = compareNoCase( listLast( nestedTable, "." ), arguments.oldAlias ) == 0;
+            shadowsAlias = aliasesMatch(
+                arguments.builder,
+                arguments.builder.unqualifyColumn( nestedTable ),
+                arguments.oldAlias
+            );
         }
 
         if ( shadowsAlias ) {
@@ -110,7 +114,12 @@ component {
         required string newAlias
     ) {
         for ( var column in arguments.builder.getColumns() ) {
-            renameAliasInTypedColumn( column, arguments.oldAlias, arguments.newAlias );
+            renameAliasInTypedColumn(
+                arguments.builder,
+                column,
+                arguments.oldAlias,
+                arguments.newAlias
+            );
             if ( column.type == "builder" ) {
                 column.value = renameAliasesInNestedQuery(
                     arguments.builder,
@@ -154,7 +163,12 @@ component {
         required string newAlias
     ) {
         for ( var column in arguments.builder.getGroups() ) {
-            renameAliasInTypedColumn( column, arguments.oldAlias, arguments.newAlias );
+            renameAliasInTypedColumn(
+                arguments.builder,
+                column,
+                arguments.oldAlias,
+                arguments.newAlias
+            );
         }
     }
 
@@ -165,7 +179,12 @@ component {
     ) {
         for ( var having in arguments.builder.getHavings() ) {
             if ( structKeyExists( having, "column" ) ) {
-                renameAliasInTypedColumn( having.column, arguments.oldAlias, arguments.newAlias );
+                renameAliasInTypedColumn(
+                    arguments.builder,
+                    having.column,
+                    arguments.oldAlias,
+                    arguments.newAlias
+                );
             }
         }
     }
@@ -184,20 +203,32 @@ component {
                     arguments.newAlias
                 );
             } else if ( order.keyExists( "column" ) && order.direction != "raw" ) {
-                renameAliasInTypedColumn( order.column, arguments.oldAlias, arguments.newAlias );
+                renameAliasInTypedColumn(
+                    arguments.builder,
+                    order.column,
+                    arguments.oldAlias,
+                    arguments.newAlias
+                );
             }
         }
     }
 
     private void function renameAliasInTypedColumn(
+        required QueryBuilder builder,
         required struct column,
         required string oldAlias,
         required string newAlias
     ) {
         if ( arguments.column.type == "simple" ) {
-            arguments.column.value = swapAlias( arguments.column.value, arguments.oldAlias, arguments.newAlias );
+            arguments.column.value = swapAlias(
+                arguments.builder,
+                arguments.column.value,
+                arguments.oldAlias,
+                arguments.newAlias
+            );
         } else if ( arguments.column.type == "jsonPath" ) {
             arguments.column.value.column = swapAlias(
+                arguments.builder,
                 arguments.column.value.column,
                 arguments.oldAlias,
                 arguments.newAlias
@@ -211,7 +242,12 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        renameAliasInTypedColumn( arguments.where.column, arguments.oldAlias, arguments.newAlias );
+        renameAliasInTypedColumn(
+            arguments.builder,
+            arguments.where.column,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
     }
 
     private void function renameAliasInWhereJsonContains(
@@ -221,6 +257,7 @@ component {
         required string newAlias
     ) {
         arguments.where.path.value.column = swapAlias(
+            arguments.builder,
             arguments.where.path.value.column,
             arguments.oldAlias,
             arguments.newAlias
@@ -251,8 +288,18 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        renameAliasInTypedColumn( arguments.where.first, arguments.oldAlias, arguments.newAlias );
-        renameAliasInTypedColumn( arguments.where.second, arguments.oldAlias, arguments.newAlias );
+        renameAliasInTypedColumn(
+            arguments.builder,
+            arguments.where.first,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
+        renameAliasInTypedColumn(
+            arguments.builder,
+            arguments.where.second,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
     }
 
     private void function renameAliasInWhereSub(
@@ -261,7 +308,12 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        renameAliasInTypedColumn( arguments.where.column, arguments.oldAlias, arguments.newAlias );
+        renameAliasInTypedColumn(
+            arguments.builder,
+            arguments.where.column,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
         arguments.where.query = renameAliasesInNestedQuery(
             arguments.builder,
             arguments.where.query,
@@ -303,7 +355,12 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        renameAliasInTypedColumn( arguments.where.column, arguments.oldAlias, arguments.newAlias );
+        renameAliasInTypedColumn(
+            arguments.builder,
+            arguments.where.column,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
         arguments.where.query = renameAliasesInNestedQuery(
             arguments.builder,
             arguments.where.query,
@@ -409,7 +466,12 @@ component {
         required string oldAlias,
         required string newAlias
     ) {
-        renameAliasInTypedColumn( arguments.where.column, arguments.oldAlias, arguments.newAlias );
+        renameAliasInTypedColumn(
+            arguments.builder,
+            arguments.where.column,
+            arguments.oldAlias,
+            arguments.newAlias
+        );
         if (
             arguments.where.keyExists( "start" ) &&
             !isNull( arguments.where.start ) &&
@@ -445,11 +507,32 @@ component {
         renameAliasInWhereBetween( argumentCollection = arguments );
     }
 
-    private string function swapAlias( required string column, required string oldAlias, required string newAlias ) {
-        if ( left( arguments.column, len( arguments.oldAlias ) + 1 ) == arguments.oldAlias & "." ) {
-            return arguments.newAlias & "." & listLast( arguments.column, "." );
+    private boolean function aliasesMatch(
+        required QueryBuilder builder,
+        required string name,
+        required string oldAlias
+    ) {
+        if ( arguments.builder.hasDelimitedIdentifier( arguments.oldAlias ) ) {
+            return compare( arguments.name, arguments.oldAlias ) == 0;
         }
-        return arguments.column;
+        return compareNoCase( arguments.name, arguments.oldAlias ) == 0;
+    }
+
+    private string function swapAlias(
+        required QueryBuilder builder,
+        required string column,
+        required string oldAlias,
+        required string newAlias
+    ) {
+        var prefix = arguments.oldAlias & ".";
+        if ( !aliasesMatch( arguments.builder, left( arguments.column, len( prefix ) ), prefix ) ) {
+            return arguments.column;
+        }
+        if ( arguments.builder.hasDelimitedIdentifier( arguments.column ) ) {
+            // Preserve everything after the qualifier, including dots in names and aliases.
+            return arguments.newAlias & removeChars( arguments.column, 1, len( arguments.oldAlias ) );
+        }
+        return arguments.newAlias & "." & listLast( arguments.column, "." );
     }
 
 }

@@ -1,5 +1,8 @@
 component extends="qb.models.Grammars.BaseGrammar" singleton {
 
+    variables.allowBrackets = true;
+    variables.allowBackticks = true;
+
     public boolean function supportsReturningRowsOnInsert() {
         return true;
     }
@@ -735,10 +738,11 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     =======================================*/
 
     function compileTableExists( tableName, schemaName = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "pragma_table_list" )# WHERE #wrapColumn( { "type": "simple", "value": "type" } )# = 'table' AND #wrapColumn( { "type": "simple", "value": "name" } )# = ?";
+        var collation = variables.nativeIdentifiers ? " COLLATE NOCASE" : "";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "pragma_table_list" )# WHERE #wrapColumn( { "type": "simple", "value": "type" } )# = 'table' AND #wrapColumn( { "type": "simple", "value": "name" } )# = ?#collation#";
 
         if ( schemaName != "" ) {
-            sql &= " AND #wrapColumn( { "type": "simple", "value": "schema" } )# = ?";
+            sql &= " AND #wrapColumn( { "type": "simple", "value": "schema" } )# = ?#collation#";
         } else {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "schema" } )# = 'main'";
         }
@@ -746,9 +750,11 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     function compileColumnExists( table, column, schema = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "pragma_table_list" )# tl JOIN pragma_table_info(tl.name) ti WHERE tl.#wrapColumn( { "type": "simple", "value": "type" } )# = 'table' AND tl.#wrapColumn( { "type": "simple", "value": "name" } )# = ? AND ti.#wrapColumn( { "type": "simple", "value": "name" } )# = ?";
+        var collation = variables.nativeIdentifiers ? " COLLATE NOCASE" : "";
+        var tableInfo = variables.nativeIdentifiers ? "pragma_table_info(tl.name, tl.schema)" : "pragma_table_info(tl.name)";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "pragma_table_list" )# tl JOIN #tableInfo# ti WHERE tl.#wrapColumn( { "type": "simple", "value": "type" } )# = 'table' AND tl.#wrapColumn( { "type": "simple", "value": "name" } )# = ?#collation# AND ti.#wrapColumn( { "type": "simple", "value": "name" } )# = ?#collation#";
         if ( schema != "" ) {
-            sql &= " AND tl.#wrapColumn( { "type": "simple", "value": "schema" } )# = ?";
+            sql &= " AND tl.#wrapColumn( { "type": "simple", "value": "schema" } )# = ?#collation#";
         } else {
             sql &= " AND tl.#wrapColumn( { "type": "simple", "value": "schema" } )# = 'main'";
         }

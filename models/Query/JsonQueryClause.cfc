@@ -16,15 +16,26 @@ component {
         var parsedColumn = trim( arguments.column );
         var parsedAlias = arguments.alias;
 
-        var aliasMatch = reFindNoCase(
-            "(.*)(?:\sAS\s)(.*)",
-            parsedColumn,
-            1,
-            true
-        );
-        if ( aliasMatch.pos.len() >= 3 && aliasMatch.pos[ 1 ] > 0 ) {
-            parsedAlias = trim( mid( parsedColumn, aliasMatch.pos[ 3 ], aliasMatch.len[ 3 ] ) );
-            parsedColumn = trim( mid( parsedColumn, aliasMatch.pos[ 2 ], aliasMatch.len[ 2 ] ) );
+        if ( arguments.builder.hasDelimitedIdentifier( parsedColumn ) ) {
+            var parsed = arguments.builder
+                .getGrammar()
+                .getIdentifierParser()
+                .parseAlias( parsedColumn, false );
+            parsedColumn = parsed.name;
+            if ( len( parsed.alias ) ) {
+                parsedAlias = parsed.alias;
+            }
+        } else {
+            var aliasMatch = reFindNoCase(
+                "(.*)(?:\sAS\s)(.*)",
+                parsedColumn,
+                1,
+                true
+            );
+            if ( aliasMatch.pos.len() >= 3 && aliasMatch.pos[ 1 ] > 0 ) {
+                parsedAlias = trim( mid( parsedColumn, aliasMatch.pos[ 3 ], aliasMatch.len[ 3 ] ) );
+                parsedColumn = trim( mid( parsedColumn, aliasMatch.pos[ 2 ], aliasMatch.len[ 2 ] ) );
+            }
         }
 
         var pathStart = arguments.builder.getJsonPathStart( parsedColumn );

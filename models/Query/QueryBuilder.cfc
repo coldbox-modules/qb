@@ -657,7 +657,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      */
     private array function normalizeColumns( required any columns ) {
         var normalizedColumns = [];
-        for ( var column in normalizeToArray( arguments.columns ) ) {
+        for ( var column in normalizeToArray( arguments.columns, true ) ) {
             normalizedColumns.append( mapToColumnType( applyColumnFormatter( column ) ) );
         }
         return normalizedColumns;
@@ -680,12 +680,85 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     private array function buildColumnDefinitions( required array columns, boolean sort = false ) {
         var definitions = [];
         for ( var column in arguments.columns ) {
-            definitions.append( { "original": column, "formatted": listLast( applyColumnFormatter( column ), "." ) } );
+            definitions.append( { "original": column, "formatted": unqualifyColumn( applyColumnFormatter( column ) ) } );
         }
+        validateWriteColumns( definitions );
         if ( arguments.sort ) {
             definitions = sortColumnDefinitions( definitions );
         }
         return definitions;
+    }
+
+    /**
+     * Only identifier syntax needs the dialect parser. Third-party grammars
+     * that predate identifierMode keep the original list behavior.
+     */
+    public boolean function usesNativeIdentifiers() {
+        return structKeyExists( variables.grammar, "getIdentifierMode" ) && variables.grammar.getIdentifierMode() == "native";
+    }
+
+    public boolean function hasDelimitedIdentifier( required string value ) {
+        if ( !findOneOf( "'""[`", arguments.value ) || !usesNativeIdentifiers() ) {
+            return false;
+        }
+        // Reject a literal before a comma, period or space can split it into separate names.
+        if ( find( "'", arguments.value ) ) {
+            variables.grammar.getIdentifierParser().validateLiteral( trim( arguments.value ) );
+        }
+        return findOneOf( """[`", arguments.value ) > 0;
+    }
+
+    /**
+     * Retain delimiters for the grammar, stripping only the table qualifier.
+     * Bulk inserts also use this method to derive their target columns.
+     */
+    public string function unqualifyColumn( required string value ) {
+        if ( find( ".", arguments.value ) && hasDelimitedIdentifier( arguments.value ) ) {
+            return variables.grammar.getIdentifierParser().lastPart( arguments.value );
+        }
+        return listLast( arguments.value, "." );
+    }
+
+    /**
+     * Validate physical target names without changing the original binding keys.
+     * A CFML struct would conflate mixed-case, explicitly quoted names.
+     */
+    public void function validateWriteColumns( required array definitions ) {
+        if ( arguments.definitions.len() < 2 || !usesNativeIdentifiers() ) {
+            return;
+        }
+        var originalKeys = {};
+        var needsResolution = false;
+        for ( var definition in arguments.definitions ) {
+            if ( originalKeys.keyExists( definition.original ) ) {
+                throw(
+                    type = "DuplicateWriteColumn",
+                    message = "Multiple input columns share the case-insensitive binding key [#definition.original#]."
+                );
+            }
+            originalKeys[ definition.original ] = true;
+            if ( !needsResolution ) {
+                var formatted = isStruct( definition.formatted ) ? definition.formatted.value : definition.formatted;
+                needsResolution = compare( formatted, definition.original ) != 0 || findOneOf( """[`", formatted ) > 0;
+            }
+        }
+        // Distinct ordinary binding keys already passed a case-insensitive
+        // uniqueness check. Only a formatter, qualifier or delimiter can merge them.
+        if ( !needsResolution ) {
+            return;
+        }
+        var seenNames = createObject( "java", "java.util.HashSet" ).init();
+        for ( var definition in arguments.definitions ) {
+            var columnName = isStruct( definition.formatted ) ? definition.formatted.value : definition.formatted;
+            var physicalName = variables.grammar.prepareSchemaIdentifierForLookup( columnName );
+            if ( seenNames.contains( physicalName ) ) {
+                throw(
+                    type = "DuplicateWriteColumn",
+                    message = "Multiple input columns resolve to the same database column [#physicalName#]."
+                );
+            }
+            seenNames.add( physicalName );
+        }
     }
 
     /**
@@ -742,6 +815,11 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     }
 
     private any function qualifyUpsertTargetColumn( required any column ) {
+        if ( hasDelimitedIdentifier( arguments.column ) ) {
+            return variables.grammar.getIdentifierParser().findOutside( arguments.column, "." )
+             ? arguments.column
+             : "qb_target.#arguments.column#";
+        }
         if ( listLen( arguments.column, "." ) > 1 ) {
             return arguments.column;
         }
@@ -920,6 +998,12 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
     private void function parseIntoTableAndAlias( required string table ) {
         var normalizedTable = trim( arguments.table );
+        if ( hasDelimitedIdentifier( normalizedTable ) ) {
+            var parts = variables.grammar.explodeTable( normalizedTable );
+            variables.tableName = parts.table;
+            variables.alias = parts.alias;
+            return;
+        }
         var aliasMatch = reFindNoCase(
             "^(.+?)\s+(?:AS\s+)?(\S+)\s*$",
             normalizedTable,
@@ -2135,7 +2219,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
         }
 
         if ( isSimpleValue( arguments.column ) ) {
-            arguments.column = listToArray( arguments.column );
+            arguments.column = splitColumnList( arguments.column );
         }
 
         var originalOrders = variables.orders.isEmpty() ? [] : arraySlice( variables.orders, 1 );
@@ -2184,6 +2268,18 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
         // ex: "age|desc" || "last_name"
         if ( isSimpleValue( column ) ) {
+            if ( hasDelimitedIdentifier( arguments.column ) ) {
+                var parser = variables.grammar.getIdentifierParser();
+                var parts = parser.split( trim( arguments.column ), "|" );
+                var parsed = parts.len() == 1
+                 ? parser.parseAlias( parts[ 1 ] )
+                 : { name: trim( parts[ 1 ] ), alias: trim( parts[ 2 ] ) };
+                variables.orders.append( {
+                    direction: arrayFindNoCase( variables.directions, parsed.alias ) ? parsed.alias : arguments.direction,
+                    column: mapToColumnType( applyColumnFormatter( parsed.name ) )
+                } );
+                return this;
+            }
             var delimiter = find( "|", column ) > 0 ? "|" : " ";
             var colName = listFirst( column, delimiter );
             // ex: "age|desc"
@@ -2955,10 +3051,10 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
     }
 
     public QueryBuilder function returning( required any columns ) {
-        var returningColumns = isArray( arguments.columns ) ? arguments.columns : listToArray( arguments.columns );
+        var returningColumns = isArray( arguments.columns ) ? arguments.columns : splitColumnList( arguments.columns );
         var formattedReturningColumns = [];
         for ( var column in returningColumns ) {
-            formattedReturningColumns.append( mapToColumnType( listLast( applyColumnFormatter( column ), "." ) ) );
+            formattedReturningColumns.append( mapToColumnType( unqualifyColumn( applyColumnFormatter( column ) ) ) );
         }
         variables.returning = formattedReturningColumns;
         return this;
@@ -2991,10 +3087,14 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return query
      */
     public any function update( struct values = {}, struct options = {}, boolean toSql = false ) {
-        var updateKeys = arguments.values.keyArray();
-        for ( var configuredUpdateKey in variables.updates ) {
-            if ( !arguments.values.keyExists( configuredUpdateKey ) ) {
-                updateKeys.append( configuredUpdateKey );
+        if ( !variables.updates.isEmpty() && usesNativeIdentifiers() ) {
+            var updateKeys = variables.grammar.resolveInsertColumnNames( [ arguments.values, variables.updates ] );
+        } else {
+            var updateKeys = arguments.values.keyArray();
+            for ( var configuredUpdateKey in variables.updates ) {
+                if ( !arguments.values.keyExists( configuredUpdateKey ) ) {
+                    updateKeys.append( configuredUpdateKey );
+                }
             }
         }
         var updateArray = buildColumnDefinitions( updateKeys, true );
@@ -3059,6 +3159,10 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * @return qb.models.Query.QueryBuilder
      */
     function addUpdate( required struct values ) {
+        if ( usesNativeIdentifiers() ) {
+            // Check conflicting spellings before the case-insensitive struct merges them.
+            variables.grammar.resolveInsertColumnNames( [ variables.updates, arguments.values ] );
+        }
         structAppend( variables.updates, arguments.values, true );
         return this;
     }
@@ -4281,7 +4385,7 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      *
      * @return array
      */
-    public array function normalizeToArray( required listOrArray ) {
+    public array function normalizeToArray( required listOrArray, boolean identifierList = false ) {
         if ( isArray( arguments.listOrArray ) ) {
             return arguments.listOrArray;
         }
@@ -4292,18 +4396,28 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
 
         try {
             var normalizedValue = trim( arguments.listOrArray );
-            if ( !find( ",", normalizedValue ) ) {
-                return [ normalizedValue ];
-            }
-
-            var values = [];
-            for ( var item in normalizedValue.split( ",\s*" ) ) {
-                values.append( trim( item ) );
-            }
-            return values;
         } catch ( any e ) {
             return [ arguments.listOrArray ];
         }
+        if ( !find( ",", normalizedValue ) ) {
+            return [ normalizedValue ];
+        }
+
+        var parts = arguments.identifierList && hasDelimitedIdentifier( normalizedValue )
+         ? variables.grammar.getIdentifierParser().split( normalizedValue, "," )
+         : normalizedValue.split( ",\s*" );
+        var values = [];
+        for ( var item in parts ) {
+            values.append( trim( item ) );
+        }
+        return values;
+    }
+
+    private array function splitColumnList( required string columns ) {
+        if ( find( ",", arguments.columns ) && hasDelimitedIdentifier( arguments.columns ) ) {
+            return normalizeToArray( arguments.columns, true );
+        }
+        return listToArray( arguments.columns );
     }
 
     /**
@@ -4469,7 +4583,13 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
             return arguments.column;
         }
         // Arrow paths are normalized later so only the relational column is formatted.
-        return find( "->", arguments.column ) ? arguments.column : variables.columnFormatter( arguments.column );
+        if (
+            find( "->", arguments.column ) &&
+            ( !hasDelimitedIdentifier( arguments.column ) || getJsonPathStart( arguments.column ) )
+        ) {
+            return arguments.column;
+        }
+        return variables.columnFormatter( arguments.column );
     }
 
     public QueryBuilder function setGrammar( required grammar ) {

@@ -1,5 +1,7 @@
 component extends="qb.models.Grammars.BaseGrammar" singleton {
 
+    variables.identifierFold = "upper";
+
     public string function compileWhereInBulkValues( required string sqlType ) {
         return "SELECT ""VALUE"" FROM JSON_TABLE(?, '$[*]' COLUMNS(""VALUE"" #arguments.sqlType# PATH '$')) ""QB_BULK_VALUES""";
     }
@@ -435,8 +437,12 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         }
 
         var normalizedValue = toString( arguments.value );
-        var isQuoted = len( normalizedValue ) >= 2 && left( normalizedValue, 1 ) == """" && right( normalizedValue, 1 ) == """";
-        if ( isQuoted ) {
+        if ( variables.nativeIdentifiers ) {
+            if ( !findOneOf( """'`[]", normalizedValue ) ) {
+                return """#uCase( normalizedValue )#""";
+            }
+            normalizedValue = variables.identifierParser.resolve( normalizedValue, variables.identifierFold );
+        } else if ( len( normalizedValue ) >= 2 && left( normalizedValue, 1 ) == """" && right( normalizedValue, 1 ) == """" ) {
             normalizedValue = mid( normalizedValue, 2, len( normalizedValue ) - 2 );
         } else {
             normalizedValue = uCase( normalizedValue );
@@ -636,23 +642,30 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         );
     }
 
+    /** Creation and cleanup must refer to the same sequence and trigger. */
+    private string function autoIncrementName( required string table, required string prefix ) {
+        var objectName = "";
+        if ( variables.nativeIdentifiers ) {
+            var name = getIdentifierParser().lastPart( arguments.table );
+            objectName = arguments.prefix & prepareSchemaIdentifierForLookup( name );
+            if ( getIdentifierParser().isDelimited( name ) ) {
+                objectName = quoteCatalogIdentifier( objectName );
+            }
+        } else {
+            objectName = arguments.prefix & uCase( listLast( arguments.table, "." ) );
+        }
+        return qualifyObjectNameForTable( arguments.table, objectName );
+    }
+
     function generateAutoIncrement( column, blueprint ) {
         if ( !column.getAutoIncrement() ) {
             return "";
         }
 
-        var qualifiedTable = uCase( blueprint.getTable() );
-        var table = listLast( qualifiedTable, "." );
-        var schema = listLen( qualifiedTable, "." ) > 1 ? listDeleteAt(
-            qualifiedTable,
-            listLen( qualifiedTable, "." ),
-            "."
-        ) : "";
-        var columnName = uCase( column.getName() );
-        var sequenceName = "SEQ_#table#";
-        var triggerName = "TRG_#table#";
-        var qualifiedSequenceName = schema == "" ? sequenceName : "#schema#.#sequenceName#";
-        var qualifiedTriggerName = schema == "" ? triggerName : "#schema#.#triggerName#";
+        var qualifiedTable = variables.nativeIdentifiers ? blueprint.getTable() : uCase( blueprint.getTable() );
+        var columnName = variables.nativeIdentifiers ? column.getName() : uCase( column.getName() );
+        var qualifiedSequenceName = autoIncrementName( qualifiedTable, "SEQ_" );
+        var qualifiedTriggerName = autoIncrementName( qualifiedTable, "TRG_" );
         blueprint.addCommand( "raw", { "sql": "CREATE SEQUENCE #wrapTable( qualifiedSequenceName )#" } );
         blueprint.addCommand(
             "raw",
@@ -721,7 +734,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     function typeEnum( column ) {
         blueprint.appendIndex(
             type = "check",
-            name = "enum_#listLast( blueprint.getTable(), "." )#_#column.getName()#",
+            name = blueprint.generateIndexName( "enum", column.getName() ),
             columns = column
         );
         return "VARCHAR2(255)";
@@ -852,6 +865,9 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     public string function prepareSchemaIdentifierForLookup( required string identifier ) {
+        if ( variables.nativeIdentifiers ) {
+            return super.prepareSchemaIdentifierForLookup( arguments.identifier );
+        }
         var normalizedIdentifier = trim( arguments.identifier );
         if (
             len( normalizedIdentifier ) >= 2 &&
@@ -864,7 +880,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     function compileTableExists( tableName, schemaName = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "all_tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ?";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "all_tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ?";
         if ( schemaName != "" ) {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "owner" } )# = ?";
         }
@@ -872,7 +888,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     function compileColumnExists( table, column, schema = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "all_tab_columns" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ? AND #wrapColumn( { "type": "simple", "value": "column_name" } )# = ?";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "all_tab_columns" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ? AND #wrapColumn( { "type": "simple", "value": "column_name" } )# = ?";
         if ( schema != "" ) {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "owner" } )# = ?";
         }
@@ -888,14 +904,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
 
             var statements = [ "DROP TABLE #wrapTable( arguments.blueprint.getTable() )#" ];
 
-            var table = uCase( listLast( arguments.blueprint.getTable(), "." ) );
-            var schema = listLen( arguments.blueprint.getTable(), "." ) > 1 ? listDeleteAt(
-                arguments.blueprint.getTable(),
-                listLen( arguments.blueprint.getTable(), "." ),
-                "."
-            ) : "";
-            var sequenceName = "SEQ_#table#";
-            var qualifiedSequenceName = wrapTable( schema == "" ? sequenceName : "#schema#.#sequenceName#" );
+            var qualifiedSequenceName = wrapTable( autoIncrementName( arguments.blueprint.getTable(), "SEQ_" ) );
             statements.append(
                 "BEGIN EXECUTE IMMEDIATE 'DROP SEQUENCE #replace(
                     qualifiedSequenceName,
@@ -905,8 +914,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
                 )#'; EXCEPTION WHEN OTHERS THEN IF SQLCODE != -2289 THEN RAISE; END IF; END;"
             );
 
-            var triggerName = "TRG_#table#";
-            var qualifiedTriggerName = wrapTable( schema == "" ? triggerName : "#schema#.#triggerName#" );
+            var qualifiedTriggerName = wrapTable( autoIncrementName( arguments.blueprint.getTable(), "TRG_" ) );
             statements.append(
                 "BEGIN EXECUTE IMMEDIATE 'DROP TRIGGER #replace(
                     qualifiedTriggerName,
@@ -938,7 +946,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
             tablePredicate = " WHERE owner = '#escapedSchemaLookup#'";
             sequencePredicate = " WHERE sequence_owner = '#escapedSchemaLookup#'";
             qualifiedPrefix = replace(
-                wrapValue( schemaLookup ),
+                variables.nativeIdentifiers ? quoteCatalogIdentifier( schemaLookup ) : wrapValue( schemaLookup ),
                 "'",
                 "''",
                 "all"

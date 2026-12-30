@@ -5,6 +5,9 @@ on:
     - cron:  0 0 * * 1
 
 jobs:
+  integration:
+    uses: ./.github/workflows/integration.yml
+
   tests:
     runs-on: ubuntu-latest
     name: Tests

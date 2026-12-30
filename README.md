@@ -238,7 +238,7 @@ For both Lucee and ACF you need to set the JDBC Driver class to `org.sqlite.JDBC
 
 ## Running tests
 
-`box testbox run` runs the fast suite. See [database integration tests](tests/integration/README.md) to run the optional query and schema checks against one database or all six.
+`box run-script test` runs the fast suite and checks all six supported databases. GitHub Actions runs each database in its own job. See [database integration tests](tests/integration/README.md) for prerequisites and commands to run a single database or just the fast suite.
 
 ## Full Docs
 

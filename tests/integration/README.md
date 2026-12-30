@@ -2,7 +2,27 @@
 
 These specs use real databases. Each runs two checks in native identifier mode. The query builder writes and reads a table created with plain SQL. The schema builder creates a table that plain SQL can write to, then checks the database catalog for its columns.
 
-Configure a dedicated test datasource on the CFML server for each database you want to run. The account needs to create and drop tables, insert and read rows, and query the catalog. Each case creates a uniquely named `qbId…` table and drops it in a `finally` block. Use a file-backed SQLite datasource so pooled connections share the database.
+GitHub Actions runs one Lucee 6 job per database on branch pushes, pull requests from forks, and the weekly schedule. Same-repository pull requests use the checks from the branch push. Releases wait for all six jobs and the CFML engine tests.
+
+## Running locally
+
+Use Java 21, CommandBox, Bash, Docker, curl, jq, and OpenSSL. From the repository root, install the dependencies and run the full suite.
+
+```sh
+box install commandbox-cfconfig
+box install
+box run-script test
+```
+
+The runner starts a temporary Lucee server on loopback port 61547. Set `QB_TEST_PORT` to use a different port. PostgreSQL, Oracle, MySQL, and SQL Server run in disposable containers. The SQL Server Developer container uses the amd64 image with `ACCEPT_EULA=Y`. Derby and SQLite run embedded. The runner downloads the needed JDBC drivers and removes its containers and server on exit.
+
+For one database, run `bash tests/run.sh Postgres`. Substitute `Oracle`, `Derby`, `MySQL`, `SqlServer`, or `SQLite` to run another job. Run one command at a time on a shared CommandBox installation. Concurrent server starts can overwrite each other's registry entries. GitHub Actions isolates the jobs on separate runners.
+
+For quick feedback on an existing test server, `box testbox run` runs just the fast suite.
+
+## Using existing datasources
+
+Configure a dedicated test datasource on the CFML server. The account needs to create and drop tables, insert and read rows, and query the catalog. Each case creates a uniquely named `qbId…` table and drops it in a `finally` block. Use a file-backed SQLite datasource so pooled connections share the database.
 
 | Database | Datasource | TestBox bundle |
 | --- | --- | --- |

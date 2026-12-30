@@ -320,8 +320,8 @@ component displayname="Grammar" accessors="true" singleton {
         }
 
         try {
-            var originalShouldWrapValues = getShouldWrapValues();
             if ( !isNull( arguments.query.getShouldWrapValues() ) ) {
+                var originalShouldWrapValues = getShouldWrapValues();
                 setShouldWrapValues( arguments.query.getShouldWrapValues() );
             }
 
@@ -364,7 +364,7 @@ component displayname="Grammar" accessors="true" singleton {
 
             return trim( concatenate( sql ) );
         } finally {
-            if ( !isNull( arguments.query.getShouldWrapValues() ) ) {
+            if ( structKeyExists( local, "originalShouldWrapValues" ) ) {
                 setShouldWrapValues( originalShouldWrapValues );
             }
         }
@@ -448,7 +448,7 @@ component displayname="Grammar" accessors="true" singleton {
         if ( !query.getAggregate().isEmpty() ) {
             return "";
         }
-        var select = query.getDistinct() && query.getAggregate().isEmpty() ? "SELECT DISTINCT " : "SELECT ";
+        var select = query.getDistinct() ? "SELECT DISTINCT " : "SELECT ";
         var wrappedColumns = [];
         for ( var column in arguments.columns ) {
             wrappedColumns.append( wrapColumn( column ) );
@@ -1131,11 +1131,12 @@ component displayname="Grammar" accessors="true" singleton {
             }
             var columnsString = wrappedColumns.toList( ", " );
 
+            var queryUtils = getUtils();
             var placeholderRows = [];
             for ( var valueArray in arguments.values ) {
                 var placeholders = [];
                 for ( var item in valueArray ) {
-                    placeholders.append( getUtils().isExpression( item ) ? item.getSQL() : "?" );
+                    placeholders.append( queryUtils.isExpression( item ) ? item.getSQL() : "?" );
                 }
                 placeholderRows.append( "(" & placeholders.toList( ", " ) & ")" );
             }
@@ -1595,12 +1596,11 @@ component displayname="Grammar" accessors="true" singleton {
      */
     public string function wrapQueryTable( required QueryBuilder query, boolean includeAlias = true ) {
         var table = arguments.query.getTableName();
-        if (
-            arguments.includeAlias &&
-            !getUtils().isExpression( table ) &&
-            arguments.query.getAlias() != ""
-        ) {
-            table &= " #arguments.query.getAlias()#";
+        if ( arguments.includeAlias ) {
+            var alias = arguments.query.getAlias();
+            if ( len( alias ) && !getUtils().isExpression( table ) ) {
+                table &= " #alias#";
+            }
         }
         return wrapTable( table, arguments.includeAlias );
     }
@@ -2825,8 +2825,8 @@ component displayname="Grammar" accessors="true" singleton {
 
     function getShouldWrapValues() {
         var context = variables.shouldWrapValuesContext.get();
-        if ( !isNull( local.context ) && !context.isEmpty() ) {
-            return context.last();
+        if ( !isNull( local.context ) ) {
+            return context.shouldWrapValues;
         }
         if ( isNull( variables.shouldWrapValues ) ) {
             throw( type = "InvalidState", message = "The shouldWrapValues property has not been set." );
@@ -2839,8 +2839,8 @@ component displayname="Grammar" accessors="true" singleton {
             throw( type = "InvalidState", message = "The shouldWrapValues property has not been set." );
         }
         var context = variables.shouldWrapValuesContext.get();
-        if ( !isNull( local.context ) && !context.isEmpty() ) {
-            context[ context.len() ] = arguments.shouldWrap;
+        if ( !isNull( local.context ) ) {
+            context.shouldWrapValues = arguments.shouldWrap;
         } else {
             variables.shouldWrapValues = arguments.shouldWrap;
         }
@@ -2854,13 +2854,12 @@ component displayname="Grammar" accessors="true" singleton {
      * @shouldWrap The wrapping preference, or null to use the current grammar preference.
      */
     public void function pushShouldWrapValuesContext( any shouldWrap ) {
-        var context = variables.shouldWrapValuesContext.get();
-        if ( isNull( local.context ) ) {
-            context = [];
-            variables.shouldWrapValuesContext.set( context );
-        }
-
-        context.append( isNull( arguments.shouldWrap ) ? getShouldWrapValues() : arguments.shouldWrap );
+        // Adobe CF copies arrays across the Java boundary. A struct keeps
+        // updates to the active preference visible until this scope is popped.
+        var context = {
+            "shouldWrapValues": isNull( arguments.shouldWrap ) ? getShouldWrapValues() : arguments.shouldWrap
+        };
+        context.previous = variables.shouldWrapValuesContext.get();
         variables.shouldWrapValuesContext.set( context );
     }
 
@@ -2869,15 +2868,14 @@ component displayname="Grammar" accessors="true" singleton {
      */
     public void function popShouldWrapValuesContext() {
         var context = variables.shouldWrapValuesContext.get();
-        if ( isNull( local.context ) || context.isEmpty() ) {
+        if ( isNull( local.context ) ) {
             throw( type = "InvalidState", message = "There is no shouldWrapValues context to remove." );
         }
 
-        context.deleteAt( context.len() );
-        if ( context.isEmpty() ) {
+        if ( isNull( context.previous ) ) {
             variables.shouldWrapValuesContext.remove();
         } else {
-            variables.shouldWrapValuesContext.set( context );
+            variables.shouldWrapValuesContext.set( context.previous );
         }
     }
 

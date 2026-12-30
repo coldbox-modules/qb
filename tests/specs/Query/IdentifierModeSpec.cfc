@@ -85,6 +85,29 @@ component extends="testbox.system.BaseSpec" {
                 expect( grammar.wrapValue( "firstName" ) ).toBeWithCase( "firstName" );
                 expect( grammar.prepareSchemaIdentifierForLookup( "firstName" ) ).toBeWithCase( "firstname" );
             } );
+
+            it( "inherits and restores wrapping across nested compilation and exceptions", function() {
+                var grammar = new qb.models.Grammars.PostgresGrammar().setIdentifierMode( "native" );
+                var builder = new qb.models.Query.QueryBuilder( grammar )
+                    .from( "Users AS U" )
+                    .select( [ "U.firstName", "U.lastName" ] );
+
+                expect( function() {
+                    grammar.withShouldWrapValuesContext( false, function() {
+                        expect( builder.toSQL() ).toBeWithCase( "SELECT U.firstName, U.lastName FROM Users AS U" );
+                        expect( grammar.compileSelect( builder.clone().withWrappingValues() ) ).toBeWithCase(
+                            "SELECT ""u"".""firstname"", ""u"".""lastname"" FROM ""users"" AS ""u"""
+                        );
+                        expect( grammar.getShouldWrapValues() ).toBeFalse();
+                        throw( type = "TestCompilationError" );
+                    } );
+                } ).toThrow( type = "TestCompilationError" );
+
+                expect( grammar.getShouldWrapValues() ).toBeTrue();
+                expect( function() {
+                    grammar.popShouldWrapValuesContext();
+                } ).toThrow( type = "InvalidState" );
+            } );
         } );
 
         describe( "native dialect rendering", function() {

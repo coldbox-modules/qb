@@ -793,17 +793,18 @@ component displayname="QueryBuilder" accessors="true" extends="qb.models.Query.J
      * Builds per-row bindings and their flattened execution-order equivalent.
      */
     private struct function buildInsertBindingData( required array values, required array columns ) {
+        var queryUtils = getUtils();
         var rows = [];
         var flattened = [];
         for ( var value in arguments.values ) {
             var row = [];
             for ( var column in arguments.columns ) {
-                var binding = getUtils().extractBinding(
+                var binding = queryUtils.extractBinding(
                     value.keyExists( column.original ) ? value[ column.original ] : javacast( "null", "" ),
                     variables.grammar
                 );
                 row.append( binding );
-                if ( getUtils().isNotExpression( binding ) ) {
+                if ( queryUtils.isNotExpression( binding ) ) {
                     flattened.append( binding );
                 } else {
                     flattened.append( extractExpressionBindings( binding ), true );

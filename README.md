@@ -236,6 +236,10 @@ For both Lucee and ACF you need to set the JDBC Driver class to `org.sqlite.JDBC
 8. Click Submit
 
 
+## Running tests
+
+`box testbox run` runs the fast suite. See [database integration tests](tests/integration/README.md) to run the optional query and schema checks against one database or all six.
+
 ## Full Docs
 
 You can browse the full documentation at https://qb.ortusbooks.com

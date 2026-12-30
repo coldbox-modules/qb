@@ -8,8 +8,9 @@
     "scripts":{
         "generateAPIDocs":"touch .tmp && rm .tmp --recurse --force && mkdir .tmp --cd && mkdir apidocs && cd .. && docbox generate mapping=qb excludes=test|ModuleConfig strategy-outputDir=.tmp/apidocs strategy-projectTitle=qb",
         "commitAPIDocs":"run-script generateAPIDocs && !git add docs/apidocs/* && !git commit -m 'Updated API Docs'",
-        "format":"cfformat run models/**/*.cfc,tests/resources/**/*.cfc,tests/specs/**/*.cfc --overwrite",
-        "format:check":"cfformat check models/**/*.cfc,tests/resources/**/*.cfc,tests/specs/**/*.cfc",
+        "format":"cfformat run models/**/*.cfc,tests/resources/**/*.cfc,tests/specs/**/*.cfc,tests/integration/**/*.cfc --overwrite",
+        "format:check":"cfformat check models/**/*.cfc,tests/resources/**/*.cfc,tests/specs/**/*.cfc,tests/integration/**/*.cfc",
+        "test:integration":"testbox run directory=tests.integration",
         "bx-modules:install":"install bx-compat-cfml@be,bx-esapi"
     },
     "repository":{

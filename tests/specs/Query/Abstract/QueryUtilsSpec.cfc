@@ -984,6 +984,29 @@ component extends="testbox.system.BaseSpec" {
             } );
         } );
 
+        describe( "queryToStructOfStructs()", function() {
+            it( "preserves query row order in the returned struct", function() {
+                var q = queryNew(
+                    "id,sortOrder",
+                    "integer,integer",
+                    [
+                        [ 3, 1 ],
+                        [ 20, 2 ],
+                        [ 1, 3 ],
+                        [ 100, 4 ],
+                        [ 7, 5 ]
+                    ]
+                );
+
+                var result = utils.queryToStructOfStructs( q, "id" );
+
+                expect( result ).toBeStruct();
+                expect( result.keyArray() ).toBe( [ "3", "20", "1", "100", "7" ] );
+                expect( result[ "3" ].sortOrder ).toBe( 1 );
+                expect( result[ "7" ].sortOrder ).toBe( 5 );
+            } );
+        } );
+
         describe( "queryRemoveColumns()", function() {
             it( "returns the query with specified columns removed", function() {
                 var data = [

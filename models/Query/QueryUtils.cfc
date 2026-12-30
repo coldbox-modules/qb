@@ -865,7 +865,7 @@ component singleton displayname="QueryUtils" accessors="true" {
      * @return struct
      */
     public struct function queryToStructOfStructs( required any q, required string columnKey ) {
-        var results = {};
+        var results = structNew( "ordered" );
         if ( arguments.q.recordCount == 0 ) {
             return results;
         }

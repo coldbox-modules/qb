@@ -1471,6 +1471,28 @@ component extends="testbox.system.BaseSpec" {
                 expect( runQueryLog[ 1 ].sql ).toBe( "SELECT ""id"", ""name"" FROM ""users""" );
             } );
 
+            it( "preserves query row order when returning a struct of structs", function() {
+                var builder = getBuilder();
+                builder.setReturnFormat( "struct", { "columnKey": "id" } );
+                var data = [
+                    { "id": 3, "sortOrder": 1 },
+                    { "id": 20, "sortOrder": 2 },
+                    { "id": 1, "sortOrder": 3 },
+                    { "id": 100, "sortOrder": 4 },
+                    { "id": 7, "sortOrder": 5 }
+                ];
+                var expectedQuery = queryNew( "id,sortOrder", "integer,integer", data );
+                builder.$( "runQuery", expectedQuery );
+
+                var results = builder
+                    .select( [ "id", "sortOrder" ] )
+                    .from( "users" )
+                    .orderBy( "sortOrder" )
+                    .get();
+
+                expect( results.keyArray() ).toBe( [ "3", "20", "1", "100", "7" ] );
+            } );
+
             it( "can return a struct of structs using withReturnFormat", function() {
                 var builder = getBuilder();
                 var data = [ { "id": 1, "name": "jane" }, { "id": 2, "name": "john" } ];

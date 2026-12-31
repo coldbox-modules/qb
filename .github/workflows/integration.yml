@@ -1,0 +1,33 @@
+name: Database integration
+
+on:
+  workflow_call:
+  # Neither the branch workflow nor the release workflow runs on this branch.
+  push:
+    branches: [development]
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    name: ${{ matrix.database }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [Postgres, MySQL, SqlServer, Oracle, Derby, SQLite]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: Ortus-Solutions/setup-commandbox@v2.0.1
+      - name: Install dependencies
+        run: |
+          box install commandbox-cfconfig
+          box install
+      - name: Run database tests
+        run: bash tests/run.sh "${{ matrix.database }}"

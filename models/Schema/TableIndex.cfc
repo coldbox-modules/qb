@@ -101,12 +101,10 @@ component accessors="true" {
      * @returns The TableIndex instance.
      */
     public TableIndex function onTable( required string table ) {
-        if (
-            listLen( arguments.table, "." ) == 1 &&
-            !isNull( getBlueprint() ) &&
-            getBlueprint().getDefaultSchema() != ""
-        ) {
-            arguments.table = "#getBlueprint().getDefaultSchema()#.#arguments.table#";
+        if ( !isNull( getBlueprint() ) && getBlueprint().getDefaultSchema() != "" ) {
+            arguments.table = getBlueprint()
+                .getSchemaBuilder()
+                .qualifyTable( arguments.table, getBlueprint().getDefaultSchema() );
         }
         setTable( arguments.table );
         return this;

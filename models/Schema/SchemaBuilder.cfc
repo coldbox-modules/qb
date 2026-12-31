@@ -377,10 +377,9 @@ component accessors="true" {
         boolean execute = true
     ) {
         arguments.options = mergeOptions( arguments.options );
-        if ( listLen( arguments.name, "." ) > 1 ) {
-            arguments.schema = listDeleteAt( arguments.name, listLen( arguments.name, "." ), "." );
-        }
-        var args = [ getGrammar().prepareSchemaIdentifierForLookup( listLast( arguments.name, "." ) ) ];
+        var lookup = tableLookup( arguments.name, arguments.schema );
+        arguments.schema = lookup.schema;
+        var args = [ lookup.table ];
         if ( arguments.schema != "" ) {
             arrayAppend( args, getGrammar().prepareSchemaIdentifierForLookup( arguments.schema ) );
         }
@@ -418,13 +417,9 @@ component accessors="true" {
         boolean execute = true
     ) {
         arguments.options = mergeOptions( arguments.options );
-        if ( listLen( arguments.table, "." ) > 1 ) {
-            arguments.schema = listDeleteAt( arguments.table, listLen( arguments.table, "." ), "." );
-        }
-        var args = [
-            getGrammar().prepareSchemaIdentifierForLookup( listLast( arguments.table, "." ) ),
-            getGrammar().prepareSchemaIdentifierForLookup( arguments.column )
-        ];
+        var lookup = tableLookup( arguments.table, arguments.schema );
+        arguments.schema = lookup.schema;
+        var args = [ lookup.table, getGrammar().prepareSchemaIdentifierForLookup( arguments.column ) ];
         if ( arguments.schema != "" ) {
             arrayAppend( args, getGrammar().prepareSchemaIdentifierForLookup( arguments.schema ) );
         }
@@ -574,6 +569,30 @@ component accessors="true" {
         }
     }
 
+    /** Third-party grammars without the mode setting retain the legacy rules. */
+    public boolean function usesNativeIdentifiers() {
+        return structKeyExists( variables.grammar, "getIdentifierMode" ) && variables.grammar.getIdentifierMode() == "native";
+    }
+
+    /** A period inside a delimited identifier belongs to the physical name. */
+    private struct function tableLookup( required string table, required string schema ) {
+        var tableName = "";
+        if ( usesNativeIdentifiers() ) {
+            var parts = variables.grammar.getIdentifierParser().split( arguments.table, "." );
+            tableName = variables.grammar.prefixIdentifier( trim( parts[ parts.len() ] ) );
+            if ( parts.len() > 1 ) {
+                parts.deleteAt( parts.len() );
+                arguments.schema = trim( parts.toList( "." ) );
+            }
+        } else {
+            tableName = listLast( arguments.table, "." );
+            if ( listLen( arguments.table, "." ) > 1 ) {
+                arguments.schema = listDeleteAt( arguments.table, listLen( arguments.table, "." ), "." );
+            }
+        }
+        return { table: variables.grammar.prepareSchemaIdentifierForLookup( tableName ), schema: arguments.schema };
+    }
+
     /**
      * Prefixes an unqualified schema object with the configured default schema.
      * Explicitly qualified object names are returned unchanged.
@@ -582,11 +601,14 @@ component accessors="true" {
      *
      * @return The qualified table or view name.
      */
-    private string function qualifyTable( required string table ) {
-        if ( variables.defaultSchema == "" || listLen( arguments.table, "." ) > 1 ) {
+    public string function qualifyTable( required string table, string schema = variables.defaultSchema ) {
+        if ( arguments.schema == "" ) {
             return arguments.table;
         }
-        return "#variables.defaultSchema#.#arguments.table#";
+        var qualified = usesNativeIdentifiers()
+         ? variables.grammar.getIdentifierParser().findOutside( arguments.table, "." ) > 0
+         : listLen( arguments.table, "." ) > 1;
+        return qualified ? arguments.table : "#arguments.schema#.#arguments.table#";
     }
 
 }

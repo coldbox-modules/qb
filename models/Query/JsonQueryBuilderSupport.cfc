@@ -13,6 +13,13 @@ component {
         if ( !arrowPosition ) {
             return 0;
         }
+        var delimited = hasDelimitedIdentifier( arguments.column );
+        if ( delimited ) {
+            arrowPosition = getGrammar().getIdentifierParser().findOutside( arguments.column, "->" );
+            if ( !arrowPosition ) {
+                return 0;
+            }
+        }
 
         var qualifiers = [ getAlias() ];
         var tables = [ getTableName() ];
@@ -31,7 +38,9 @@ component {
         }
         for ( var qualifier in qualifiers ) {
             if ( len( qualifier ) && compareNoCase( left( arguments.column, len( qualifier ) + 1 ), qualifier & "." ) == 0 ) {
-                return find( "->", arguments.column, len( qualifier ) + 2 );
+                return delimited
+                 ? getGrammar().getIdentifierParser().findOutside( arguments.column, "->", len( qualifier ) + 2 )
+                 : find( "->", arguments.column, len( qualifier ) + 2 );
             }
         }
         if ( structKeyExists( this, "getJoiningQuery" ) ) {
@@ -83,7 +92,14 @@ component {
         // while explicit path arrays retain their separately supplied null value.
         var pathIsNull = isNull( arguments.path );
         var valueWasOmitted = isNull( arguments.value ) &&
-        ( pathIsNull || !isArray( arguments.path ) || arguments.column.find( "->" ) > 0 );
+        (
+            pathIsNull || !isArray( arguments.path ) ||
+            (
+                find( "->", arguments.column ) && (
+                    !hasDelimitedIdentifier( arguments.column ) || getJsonPathStart( arguments.column )
+                )
+            )
+        );
 
         var valueDefinition = { isNull: valueWasOmitted ? pathIsNull : isNull( arguments.value ) };
         if ( !valueDefinition.isNull ) {

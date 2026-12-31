@@ -195,13 +195,27 @@ component {
         required struct compiled,
         required string alias
     ) {
-        arguments.owner.fromRaw(
-            arguments.owner.getGrammar().wrapTable( "(#arguments.compiled.sql#) AS #arguments.alias#" )
-        );
+        arguments.owner.fromRaw( wrapDerivedTable( arguments.owner, arguments.compiled.sql, arguments.alias ) );
         arguments.owner.setAlias( arguments.alias );
         arguments.owner.setGrammarCompiledFrom( true );
         arguments.owner.addPreparedBindings( arguments.compiled.bindings, "from" );
         return arguments.owner;
+    }
+
+    /**
+     * Keep the compiled subquery opaque when parsing its identifier alias.
+     */
+    public string function wrapDerivedTable( required QueryBuilder owner, required string sql, required string alias ) {
+        var grammar = arguments.owner.getGrammar();
+        if ( !arguments.owner.usesNativeIdentifiers() ) {
+            return grammar.wrapTable( "(#arguments.sql#) AS #arguments.alias#" );
+        }
+        grammar.pushShouldWrapValuesContext( arguments.owner.getShouldWrapValues() );
+        try {
+            return grammar.wrapDerivedTable( arguments.sql, arguments.alias );
+        } finally {
+            grammar.popShouldWrapValuesContext();
+        }
     }
 
     /**

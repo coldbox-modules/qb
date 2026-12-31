@@ -1,5 +1,7 @@
 component extends="qb.models.Grammars.BaseGrammar" singleton {
 
+    variables.identifierFold = "upper";
+
     /**
      * The different components of a select statement in the order of compilation.
      */
@@ -366,37 +368,6 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         return "";
     }
 
-    /**
-     * Parses and wraps a value from the Builder for use in a sql statement.
-     *
-     * @table The value to parse and wrap.
-     *
-     * @return string
-     */
-    function wrapValue( required any value ) {
-        if ( !getShouldWrapValues() ) {
-            return arguments.value;
-        }
-
-        if (
-            len( arguments.value ) == 0 ||
-            arguments.value == "*"
-        ) {
-            return arguments.value;
-        }
-
-        var normalizedValue = toString( arguments.value );
-        if (
-            len( normalizedValue ) >= 2 &&
-            left( normalizedValue, 1 ) == """" &&
-            right( normalizedValue, 1 ) == """"
-        ) {
-            normalizedValue = mid( normalizedValue, 2, len( normalizedValue ) - 2 );
-        }
-        normalizedValue = replace( normalizedValue, """", """""", "all" );
-        return """#normalizedValue#""";
-    }
-
     function compileCreateAs( blueprint, commandParameters ) {
         throw( type = "UnsupportedOperation", message = "This grammar does not support CREATE AS" );
     }
@@ -629,7 +600,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     function typeEnum( column ) {
         blueprint.appendIndex(
             type = "check",
-            name = "enum_#listLast( blueprint.getTable(), "." )#_#column.getName()#",
+            name = blueprint.generateIndexName( "enum", column.getName() ),
             columns = column
         );
         return "VARCHAR(255)";
@@ -734,9 +705,9 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     function compileTableExists( tableName, schemaName = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "sys.systables t" )#";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "sys.systables t" )#";
         if ( schemaName != "" ) {
-            sql &= " JOIN #wrapTable( "sys.sysschemas s" )# ON #wrapColumn( { "type": "simple", "value": "t.schemaid" } )# = #wrapColumn( { "type": "simple", "value": "s.schemaid" } )#";
+            sql &= " JOIN #wrapCatalogTable( "sys.sysschemas s" )# ON #wrapColumn( { "type": "simple", "value": "t.schemaid" } )# = #wrapColumn( { "type": "simple", "value": "s.schemaid" } )#";
         }
         sql &= " WHERE #wrapColumn( { "type": "simple", "value": "t.tablename" } )# = ?";
         if ( schemaName != "" ) {
@@ -746,9 +717,9 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     function compileColumnExists( table, column, schema = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "sys.syscolumns c" )# JOIN #wrapTable( "sys.systables t" )# ON #wrapColumn( { "type": "simple", "value": "c.referenceid" } )# = #wrapColumn( { "type": "simple", "value": "t.tableid" } )#";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "sys.syscolumns c" )# JOIN #wrapCatalogTable( "sys.systables t" )# ON #wrapColumn( { "type": "simple", "value": "c.referenceid" } )# = #wrapColumn( { "type": "simple", "value": "t.tableid" } )#";
         if ( schema != "" ) {
-            sql &= " JOIN #wrapTable( "sys.sysschemas s" )# ON #wrapColumn( { "type": "simple", "value": "t.schemaid" } )# = #wrapColumn( { "type": "simple", "value": "s.schemaid" } )#";
+            sql &= " JOIN #wrapCatalogTable( "sys.sysschemas s" )# ON #wrapColumn( { "type": "simple", "value": "t.schemaid" } )# = #wrapColumn( { "type": "simple", "value": "s.schemaid" } )#";
         }
         sql &= " WHERE #wrapColumn( { "type": "simple", "value": "t.tablename" } )# = ? AND #wrapColumn( { "type": "simple", "value": "c.columnname" } )# = ?";
         if ( schema != "" ) {
@@ -767,7 +738,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
             var tables = getAllTableNames( options, schema );
             var statements = [];
             for ( var table in tables ) {
-                statements.append( "DROP TABLE #wrapTable( table )#" );
+                statements.append( "DROP TABLE " & ( variables.nativeIdentifiers ? table : wrapTable( table ) ) );
             }
             return statements;
         } finally {
@@ -778,11 +749,13 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
     }
 
     function getAllTableNames( options, schema = "" ) {
-        var sql = "SELECT #wrapColumn( { "type": "simple", "value": "t.tablename" } )# AS #wrapValue( "table_name" )#, #wrapColumn( { "type": "simple", "value": "s.schemaname" } )# AS #wrapValue( "table_schema" )# FROM #wrapTable( "sys.systables t" )# JOIN #wrapTable( "sys.sysschemas s" )# ON #wrapColumn( { "type": "simple", "value": "t.schemaid" } )# = #wrapColumn( { "type": "simple", "value": "s.schemaid" } )# WHERE #wrapColumn( { "type": "simple", "value": "t.tabletype" } )# = 'T'";
+        var sql = "SELECT #wrapColumn( { "type": "simple", "value": "t.tablename" } )# AS #wrapValue( "table_name" )#, #wrapColumn( { "type": "simple", "value": "s.schemaname" } )# AS #wrapValue( "table_schema" )# FROM #wrapCatalogTable( "sys.systables t" )# JOIN #wrapCatalogTable( "sys.sysschemas s" )# ON #wrapColumn( { "type": "simple", "value": "t.schemaid" } )# = #wrapColumn( { "type": "simple", "value": "s.schemaid" } )# WHERE #wrapColumn( { "type": "simple", "value": "t.tabletype" } )# = 'T'";
         var args = [];
         if ( arguments.schema != "" ) {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "s.schemaname" } )# = ?";
-            args.append( arguments.schema );
+            args.append(
+                variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( arguments.schema ) : arguments.schema
+            );
         }
         var tablesQuery = runQuery(
             sql,
@@ -792,7 +765,15 @@ component extends="qb.models.Grammars.BaseGrammar" singleton {
         );
         var tables = [];
         for ( var table in tablesQuery ) {
-            tables.append( "#table[ "table_schema" ]#.#table[ "table_name" ]#" );
+            if ( variables.nativeIdentifiers ) {
+                tables.append(
+                    quoteCatalogIdentifier( table[ "table_schema" ] ) & "." & quoteCatalogIdentifier(
+                        table[ "table_name" ]
+                    )
+                );
+            } else {
+                tables.append( "#table[ "table_schema" ]#.#table[ "table_name" ]#" );
+            }
         }
         return tables;
     }

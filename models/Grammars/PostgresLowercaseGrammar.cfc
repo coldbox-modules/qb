@@ -19,6 +19,9 @@
  */
 component extends="qb.models.Grammars.PostgresGrammar" singleton {
 
+    // Keep this grammar's unconditional folding, even for explicitly quoted identifiers.
+    variables.legacyIdentifiersOnly = true;
+
     /**
      * Lowercases the identifier, then quotes it like the PostgresGrammar.
      *

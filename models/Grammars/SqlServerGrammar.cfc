@@ -1,5 +1,7 @@
 component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
 
+    variables.allowBrackets = true;
+
     public boolean function supportsReturningRowsOnInsert() {
         return true;
     }
@@ -551,7 +553,12 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
             return value;
         }
 
-        if ( len( arguments.value ) >= 2 && left( arguments.value, 1 ) == """" && right( arguments.value, 1 ) == """" ) {
+        if ( variables.nativeIdentifiers ) {
+            if ( !findOneOf( """'`[]", arguments.value ) ) {
+                return "[#arguments.value#]";
+            }
+            arguments.value = variables.identifierParser.resolve( arguments.value, variables.identifierFold );
+        } else if ( len( arguments.value ) >= 2 && left( arguments.value, 1 ) == """" && right( arguments.value, 1 ) == """" ) {
             arguments.value = mid( arguments.value, 2, len( arguments.value ) - 2 );
         }
         arguments.value = replace( arguments.value, "]", "]]", "all" );
@@ -595,7 +602,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
 
             var updateTable = "";
             if ( arguments.query.getAlias() != "" ) {
-                updateTable = wrapAlias( getTablePrefix() & arguments.query.getAlias() );
+                updateTable = wrapAlias( prefixIdentifier( arguments.query.getAlias() ) );
             } else if ( !getUtils().isExpression( query.getTableName() ) ) {
                 var parts = explodeTable( query.getTableName() );
                 updateTable = parts.alias.len() ? wrapAlias( parts.alias ) : wrapTable( parts.table );
@@ -687,7 +694,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
                     "DELETE",
                     topClause,
                     hasAlias
-                     ? wrapAlias( getTablePrefix() & query.getAlias() )
+                     ? wrapAlias( prefixIdentifier( query.getAlias() ) )
                      : wrapTable( query.getTableName(), false ),
                     returningClause,
                     "FROM",
@@ -828,7 +835,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
     }
 
     function generateDefault( column, blueprint ) {
-        return column.getHasDefaultValue() ? "CONSTRAINT #wrapValue( "df_#listLast( blueprint.getTable(), "." )#_#column.getName()#" )# DEFAULT #wrapDefaultType( column )#" : "";
+        return column.getHasDefaultValue() ? "CONSTRAINT #wrapValue( blueprint.generateIndexName( "df", column.getName() ) )# DEFAULT #wrapDefaultType( column )#" : "";
     }
 
     function wrapDefaultType( column ) {
@@ -1026,7 +1033,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
                 ];
                 if ( commandParameters.name.getHasDefaultValue() ) {
                     statements.prepend(
-                        "ALTER TABLE #wrapTable( blueprint.getTable() )# DROP CONSTRAINT #wrapValue( "df_#listLast( blueprint.getTable(), "." )#_#commandParameters.name.getName()#" )#"
+                        "ALTER TABLE #wrapTable( blueprint.getTable() )# DROP CONSTRAINT #wrapValue( blueprint.generateIndexName( "df", commandParameters.name.getName() ) )#"
                     );
                 }
                 return statements;
@@ -1045,7 +1052,9 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
                 setShouldWrapValues( arguments.blueprint.getSchemaBuilder().getShouldWrapValues() );
             }
 
-            return "EXEC sp_rename #quoteUnicodeStringLiteral( blueprint.getTable() )#, #quoteUnicodeStringLiteral( commandParameters.to )#";
+            var tableName = variables.nativeIdentifiers ? wrapTable( blueprint.getTable() ) : blueprint.getTable();
+            var destination = variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( commandParameters.to ) : commandParameters.to;
+            return "EXEC sp_rename #quoteUnicodeStringLiteral( tableName )#, #quoteUnicodeStringLiteral( destination )#";
         } finally {
             if ( !isNull( arguments.blueprint.getSchemaBuilder().getShouldWrapValues() ) ) {
                 setShouldWrapValues( originalShouldWrapValues );
@@ -1060,7 +1069,13 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
                 setShouldWrapValues( arguments.blueprint.getSchemaBuilder().getShouldWrapValues() );
             }
 
-            return "EXEC sp_rename #quoteUnicodeStringLiteral( blueprint.getTable() & "." & commandParameters.from )#, #quoteUnicodeStringLiteral( commandParameters.to.getName() )#, #quoteUnicodeStringLiteral( "COLUMN" )#";
+            var sourceName = variables.nativeIdentifiers
+             ? wrapTable( blueprint.getTable() ) & "." & wrapValue( commandParameters.from )
+             : blueprint.getTable() & "." & commandParameters.from;
+            var destination = variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup(
+                commandParameters.to.getName()
+            ) : commandParameters.to.getName();
+            return "EXEC sp_rename #quoteUnicodeStringLiteral( sourceName )#, #quoteUnicodeStringLiteral( destination )#, #quoteUnicodeStringLiteral( "COLUMN" )#";
         } finally {
             if ( !isNull( arguments.blueprint.getSchemaBuilder().getShouldWrapValues() ) ) {
                 setShouldWrapValues( originalShouldWrapValues );
@@ -1075,7 +1090,9 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
                 setShouldWrapValues( arguments.blueprint.getSchemaBuilder().getShouldWrapValues() );
             }
 
-            return "EXEC sp_rename #quoteUnicodeStringLiteral( commandParameters.from )#, #quoteUnicodeStringLiteral( commandParameters.to )#";
+            var sourceName = variables.nativeIdentifiers ? wrapColumn( { type: "simple", value: commandParameters.from } ) : commandParameters.from;
+            var destination = variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( commandParameters.to ) : commandParameters.to;
+            return "EXEC sp_rename #quoteUnicodeStringLiteral( sourceName )#, #quoteUnicodeStringLiteral( destination )#";
         } finally {
             if ( !isNull( arguments.blueprint.getSchemaBuilder().getShouldWrapValues() ) ) {
                 setShouldWrapValues( originalShouldWrapValues );
@@ -1142,7 +1159,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
             var wrappedColumn = wrapValue( commandParameters.to.getName() );
             var escapedTable = replace( wrappedTable, "'", "''", "all" );
             var escapedColumn = replace(
-                commandParameters.to.getName(),
+                variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( commandParameters.to.getName() ) : commandParameters.to.getName(),
                 "'",
                 "''",
                 "all"
@@ -1164,7 +1181,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
                     "ALTER TABLE",
                     wrappedTable,
                     "ADD CONSTRAINT",
-                    wrapValue( "df_#listLast( blueprint.getTable(), "." )#_#commandParameters.to.getName()#" ),
+                    wrapValue( blueprint.generateIndexName( "df", commandParameters.to.getName() ) ),
                     "DEFAULT",
                     wrapDefaultType( commandParameters.to ),
                     "FOR",
@@ -1180,18 +1197,32 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
         }
     }
 
+    public string function quoteCatalogIdentifier( required string value ) {
+        return "[" & replace( arguments.value, "]", "]]", "all" ) & "]";
+    }
+
     function getAllTableNames( options, schema = "" ) {
-        var sql = "SELECT #wrapColumn( { "type": "simple", "value": "table_name" } )#, #wrapColumn( { "type": "simple", "value": "table_schema" } )# FROM #wrapTable( "information_schema.tables" )#";
+        var sql = "SELECT #wrapColumn( { "type": "simple", "value": "table_name" } )#, #wrapColumn( { "type": "simple", "value": "table_schema" } )# FROM #wrapCatalogTable( "information_schema.tables" )#";
         var args = [];
         if ( schema != "" ) {
             sql &= " WHERE #wrapColumn( { "type": "simple", "value": "table_schema" } )# = ?";
-            args.append( schema );
+            args.append(
+                variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( arguments.schema ) : arguments.schema
+            );
         }
         sql &= "#arguments.schema == "" ? " WHERE" : " AND"# #wrapColumn( { "type": "simple", "value": "table_type" } )# = 'BASE TABLE'";
         var tablesQuery = runQuery( sql, args, options, "query" );
         var tables = [];
         for ( var table in tablesQuery ) {
-            arrayAppend( tables, "#table[ "table_schema" ]#.#table[ "table_name" ]#" );
+            if ( variables.nativeIdentifiers ) {
+                tables.append(
+                    quoteCatalogIdentifier( table[ "table_schema" ] ) & "." & quoteCatalogIdentifier(
+                        table[ "table_name" ]
+                    )
+                );
+            } else {
+                tables.append( "#table[ "table_schema" ]#.#table[ "table_name" ]#" );
+            }
         }
         return tables;
     }
@@ -1206,10 +1237,12 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
             var tables = getAllTableNames( options, schema );
             var wrappedTables = [];
             for ( var table in tables ) {
-                wrappedTables.append( wrapTable( table ) );
+                wrappedTables.append( variables.nativeIdentifiers ? table : wrapTable( table ) );
             }
             var tableList = wrappedTables.toList( ", " );
-            var foreignKeySchemaFilter = arguments.schema == "" ? "" : " WHERE OBJECT_SCHEMA_NAME(parent_object_id) = #quoteUnicodeStringLiteral( arguments.schema )#";
+            var foreignKeySchemaFilter = arguments.schema == "" ? "" : " WHERE OBJECT_SCHEMA_NAME(parent_object_id) = #quoteUnicodeStringLiteral(
+                variables.nativeIdentifiers ? prepareSchemaIdentifierForLookup( arguments.schema ) : arguments.schema
+            )#";
             var statements = [
                 "DECLARE @sql NVARCHAR(MAX) = N'';
                 SELECT @sql += 'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(parent_object_id)) + '.' + QUOTENAME(OBJECT_NAME(parent_object_id))
@@ -1272,7 +1305,7 @@ component extends="qb.models.Grammars.BaseGrammar" singleton accessors="true" {
     function typeEnum( column, blueprint ) {
         blueprint.appendIndex(
             type = "check",
-            name = "enum_#listLast( blueprint.getTable(), "." )#_#column.getName()#",
+            name = blueprint.generateIndexName( "enum", column.getName() ),
             columns = column
         );
         return "NVARCHAR(255)";

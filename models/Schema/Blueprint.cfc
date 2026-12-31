@@ -42,7 +42,7 @@ component accessors="true" {
 
     public Column function bigIncrements( required string name, string indexName ) {
         arguments.autoIncrement = true;
-        param arguments.indexName = "pk_#getUnqualifiedTableName()#_#name#";
+        param arguments.indexName = generateIndexName( "pk", arguments.name );
         appendIndex( type = "primary", columns = arguments.name, name = arguments.indexName );
         return unsignedBigInteger( argumentCollection = arguments );
     }
@@ -113,7 +113,7 @@ component accessors="true" {
 
     public Column function increments( required string name, string indexName ) {
         arguments.autoIncrement = true;
-        param arguments.indexName = "pk_#getUnqualifiedTableName()#_#name#";
+        param arguments.indexName = generateIndexName( "pk", arguments.name );
         appendIndex( type = "primary", columns = arguments.name, name = arguments.indexName );
         return unsignedInteger( argumentCollection = arguments );
     }
@@ -145,7 +145,7 @@ component accessors="true" {
 
     public Column function mediumIncrements( required string name, string indexName ) {
         arguments.autoIncrement = true;
-        param arguments.indexName = "pk_#getUnqualifiedTableName()#_#name#";
+        param arguments.indexName = generateIndexName( "pk", arguments.name );
         appendIndex( type = "primary", columns = arguments.name, name = arguments.indexName );
         return unsignedMediumInteger( argumentCollection = arguments );
     }
@@ -244,7 +244,7 @@ component accessors="true" {
 
     public Column function smallIncrements( required string name, string indexName ) {
         arguments.autoIncrement = true;
-        param arguments.indexName = "pk_#getUnqualifiedTableName()#_#name#";
+        param arguments.indexName = generateIndexName( "pk", arguments.name );
         appendIndex( type = "primary", columns = arguments.name, name = arguments.indexName );
         return unsignedSmallInteger( argumentCollection = arguments );
     }
@@ -336,7 +336,7 @@ component accessors="true" {
 
     public Column function tinyIncrements( required string name, string indexName ) {
         arguments.autoIncrement = true;
-        param arguments.indexName = "pk_#getUnqualifiedTableName()#_#name#";
+        param arguments.indexName = generateIndexName( "pk", arguments.name );
         appendIndex( type = "primary", columns = arguments.name, name = arguments.indexName );
         return unsignedTinyInteger( argumentCollection = arguments );
     }
@@ -395,7 +395,7 @@ component accessors="true" {
      */
     public TableIndex function foreignKey( required any columns, string name ) {
         arguments.columns = arrayWrap( arguments.columns );
-        param arguments.name = "fk_#getUnqualifiedTableName()#_#arrayToList( columns, "_" )#";
+        param arguments.name = generateIndexName( "fk", arguments.columns );
         return appendIndex( type = "foreign", foreignKey = arguments.columns, name = arguments.name );
     }
 
@@ -410,7 +410,7 @@ component accessors="true" {
      */
     public TableIndex function index( required any columns, string name ) {
         arguments.columns = arrayWrap( arguments.columns );
-        param arguments.name = "idx_#getUnqualifiedTableName()#_#arrayToList( columns, "_" )#";
+        param arguments.name = generateIndexName( "idx", arguments.columns );
         return appendIndex( type = "basic", columns = arguments.columns, name = arguments.name );
     }
 
@@ -425,7 +425,7 @@ component accessors="true" {
      */
     public TableIndex function primaryKey( required any columns, string name ) {
         arguments.columns = arrayWrap( arguments.columns );
-        param arguments.name = "pk_#getUnqualifiedTableName()#_#arrayToList( columns, "_" )#";
+        param arguments.name = generateIndexName( "pk", arguments.columns );
         return appendIndex( type = "primary", columns = arguments.columns, name = arguments.name );
     }
 
@@ -440,7 +440,7 @@ component accessors="true" {
      */
     public TableIndex function unique( required any columns, string name ) {
         arguments.columns = arrayWrap( arguments.columns );
-        param arguments.name = "unq_#getUnqualifiedTableName()#_#arrayToList( columns, "_" )#";
+        param arguments.name = generateIndexName( "unq", arguments.columns );
         return appendIndex( type = "unique", columns = arguments.columns, name = arguments.name );
     }
 
@@ -506,7 +506,7 @@ component accessors="true" {
         }
 
         arguments.columns = arrayWrap( arguments.columns );
-        param arguments.name = "idx_#getUnqualifiedTableName()#_#arrayToList( columns, "_" )#";
+        param arguments.name = generateIndexName( "idx", arguments.columns );
         addCommand(
             "addIndex",
             {
@@ -623,8 +623,30 @@ component accessors="true" {
         return isArray( arguments.value ) ? arguments.value : [ arguments.value ];
     }
 
-    private string function getUnqualifiedTableName() {
-        return listLast( getTable(), "." );
+    /**
+     * Compose a generated name from physical names. Delimiters in the original
+     * table and column names are syntax and must not become part of the index.
+     */
+    public string function generateIndexName( required string prefix, required any columns ) {
+        var columnList = isArray( arguments.columns ) ? arrayToList( arguments.columns, "_" ) : arguments.columns;
+        var qualifiedTable = getTable();
+        if (
+            ( !findOneOf( """[`", qualifiedTable ) && !findOneOf( """[`", columnList ) ) ||
+            !variables.schemaBuilder.usesNativeIdentifiers()
+        ) {
+            return arguments.prefix & "_" & listLast( qualifiedTable, "." ) & "_" & columnList;
+        }
+
+        var parser = variables.grammar.getIdentifierParser();
+        var tableName = trim( parser.lastPart( qualifiedTable ) );
+        var generatedName = variables.grammar.prepareSchemaIdentifierForLookup( arguments.prefix ) &
+        "_" & variables.grammar.prepareSchemaIdentifierForLookup( tableName );
+        var delimited = parser.isDelimited( tableName );
+        for ( var columnName in arrayWrap( arguments.columns ) ) {
+            generatedName &= "_" & variables.grammar.prepareSchemaIdentifierForLookup( columnName );
+            delimited = delimited || parser.isDelimited( columnName );
+        }
+        return delimited ? variables.grammar.quoteCatalogIdentifier( generatedName ) : generatedName;
     }
 
     private numeric function clamp( required numeric lowerLimit, required numeric result, required numeric upperLimit ) {

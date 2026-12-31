@@ -17,6 +17,7 @@ component {
             "collectQueryLog": true,
             "convertEmptyStringsToNull": true,
             "shouldWrapValues": true,
+            "identifierMode": "legacy",
             "validateQueryParamStructKeys": true,
             "throwOnUnsafeNumericInference": false,
             "integerSQLType": "INTEGER",
@@ -89,11 +90,21 @@ component {
             .initArg( name = "grammar", ref = settings.defaultGrammar )
             .initArg( name = "defaultOptions", value = settings.defaultOptions );
 
-        // Apply shouldWrapValues setting to the configured grammar singleton.
-        // When defaultGrammar is AutoDiscover@qb, the setting is forwarded via
-        // onMissingMethod to whatever concrete grammar AutoDiscover resolves at runtime.
+        // AutoDiscover stores both settings until it resolves the concrete grammar.
+        var grammar = wirebox.getInstance( settings.defaultGrammar );
         if ( structKeyExists( settings, "shouldWrapValues" ) ) {
-            wirebox.getInstance( settings.defaultGrammar ).setShouldWrapValues( settings.shouldWrapValues );
+            grammar.setShouldWrapValues( settings.shouldWrapValues );
+        }
+        if ( !structKeyExists( settings, "identifierMode" ) ) {
+            return;
+        }
+        if ( structKeyExists( grammar, "setIdentifierMode" ) ) {
+            grammar.setIdentifierMode( settings.identifierMode );
+        } else if ( settings.identifierMode != "legacy" ) {
+            throw(
+                type = "QBUnsupportedIdentifierMode",
+                message = "The configured grammar must implement setIdentifierMode to opt into native identifiers."
+            );
         }
     }
 

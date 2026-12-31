@@ -32,6 +32,15 @@ component displayname="Grammar" accessors="true" singleton {
      */
     property name="tableAliasOperator" type="string" default=" AS ";
 
+    // Dialects override the case rule and supported input delimiters. Only
+    // grammars using native mode need a parser.
+    variables.identifierWhitespace = " " & chr( 9 ) & chr( 10 ) & chr( 11 ) & chr( 12 ) & chr( 13 );
+    variables.nativeIdentifiers = false;
+    variables.identifierFold = "preserve";
+    variables.allowBrackets = false;
+    variables.allowBackticks = false;
+    variables.legacyIdentifiersOnly = false;
+
     /**
      * The maximum number of parameters supported in a single statement.
      * A value of zero indicates no grammar-specific limit.
@@ -123,6 +132,38 @@ component displayname="Grammar" accessors="true" singleton {
      */
     public any function getResolvedGrammar() {
         return this;
+    }
+
+    /**
+     * Configures identifier handling for this grammar before building queries.
+     */
+    public BaseGrammar function setIdentifierMode( required string identifierMode ) {
+        if ( arguments.identifierMode != "native" && arguments.identifierMode != "legacy" ) {
+            throw( type = "QBInvalidIdentifierMode", message = "identifierMode must be 'legacy' or 'native'." );
+        }
+        if ( arguments.identifierMode == "native" && !variables.legacyIdentifiersOnly ) {
+            if ( !variables.nativeIdentifiers ) {
+                variables.identifierParser = new qb.models.Grammars.IdentifierParser(
+                    allowBrackets = variables.allowBrackets,
+                    allowBackticks = variables.allowBackticks
+                );
+            }
+            variables.nativeIdentifiers = true;
+        } else {
+            variables.nativeIdentifiers = false;
+        }
+        return this;
+    }
+
+    public string function getIdentifierMode() {
+        return variables.nativeIdentifiers ? "native" : "legacy";
+    }
+
+    public any function getIdentifierParser() {
+        if ( variables.nativeIdentifiers ) {
+            return variables.identifierParser;
+        }
+        return javacast( "null", "" );
     }
 
     /**
@@ -279,8 +320,8 @@ component displayname="Grammar" accessors="true" singleton {
         }
 
         try {
-            var originalShouldWrapValues = getShouldWrapValues();
             if ( !isNull( arguments.query.getShouldWrapValues() ) ) {
+                var originalShouldWrapValues = getShouldWrapValues();
                 setShouldWrapValues( arguments.query.getShouldWrapValues() );
             }
 
@@ -323,7 +364,7 @@ component displayname="Grammar" accessors="true" singleton {
 
             return trim( concatenate( sql ) );
         } finally {
-            if ( !isNull( arguments.query.getShouldWrapValues() ) ) {
+            if ( structKeyExists( local, "originalShouldWrapValues" ) ) {
                 setShouldWrapValues( originalShouldWrapValues );
             }
         }
@@ -407,7 +448,7 @@ component displayname="Grammar" accessors="true" singleton {
         if ( !query.getAggregate().isEmpty() ) {
             return "";
         }
-        var select = query.getDistinct() && query.getAggregate().isEmpty() ? "SELECT DISTINCT " : "SELECT ";
+        var select = query.getDistinct() ? "SELECT DISTINCT " : "SELECT ";
         var wrappedColumns = [];
         for ( var column in arguments.columns ) {
             wrappedColumns.append( wrapColumn( column ) );
@@ -1090,11 +1131,12 @@ component displayname="Grammar" accessors="true" singleton {
             }
             var columnsString = wrappedColumns.toList( ", " );
 
+            var queryUtils = getUtils();
             var placeholderRows = [];
             for ( var valueArray in arguments.values ) {
                 var placeholders = [];
                 for ( var item in valueArray ) {
-                    placeholders.append( getUtils().isExpression( item ) ? item.getSQL() : "?" );
+                    placeholders.append( queryUtils.isExpression( item ) ? item.getSQL() : "?" );
                 }
                 placeholderRows.append( "(" & placeholders.toList( ", " ) & ")" );
             }
@@ -1132,8 +1174,19 @@ component displayname="Grammar" accessors="true" singleton {
 
             for ( var key in row ) {
                 if ( !seenColumns.keyExists( key ) ) {
-                    seenColumns[ key ] = true;
+                    seenColumns[ key ] = key;
                     columnNames.append( key );
+                } else if (
+                    variables.nativeIdentifiers && compare( seenColumns[ key ], key ) != 0 &&
+                    compare(
+                        prepareSchemaIdentifierForLookup( seenColumns[ key ] ),
+                        prepareSchemaIdentifierForLookup( key )
+                    ) != 0
+                ) {
+                    throw(
+                        type = "DuplicateWriteColumn",
+                        message = "Insert keys [#seenColumns[ key ]#] and [#key#] differ only by case and refer to different identifiers."
+                    );
                 }
             }
         }
@@ -1151,8 +1204,15 @@ component displayname="Grammar" accessors="true" singleton {
     public struct function prepareBulkInsert( required any query, required array values, required struct sqlTypes ) {
         var columns = [];
         for ( var columnName in resolveInsertColumnNames( arguments.values ) ) {
-            var formatted = listLast( arguments.query.applyColumnFormatter( columnName ), "." );
+            var formatted = arguments.query.applyColumnFormatter( columnName );
+            formatted = variables.nativeIdentifiers ? arguments.query.unqualifyColumn( formatted ) : listLast(
+                formatted,
+                "."
+            );
             columns.append( { "original": columnName, "formatted": { "type": "simple", "value": formatted } } );
+        }
+        if ( variables.nativeIdentifiers ) {
+            arguments.query.validateWriteColumns( columns );
         }
         columns = sortColumnsByFormattedValue( columns );
 
@@ -1480,13 +1540,11 @@ component displayname="Grammar" accessors="true" singleton {
         }
 
         var tableValue = trim( toString( arguments.table ) );
+        if ( variables.nativeIdentifiers && findOneOf( """'[`", tableValue ) && left( tableValue, 1 ) != "(" ) {
+            return wrapDelimitedName( tableValue, true, arguments.includeAlias );
+        }
         if (
-            !find( " ", tableValue ) &&
-            !find( chr( 9 ), tableValue ) &&
-            !find( chr( 10 ), tableValue ) &&
-            !find( chr( 11 ), tableValue ) &&
-            !find( chr( 12 ), tableValue ) &&
-            !find( chr( 13 ), tableValue ) &&
+            !findOneOf( variables.identifierWhitespace, tableValue ) &&
             variables.utils.isNotSubQuery( tableValue )
         ) {
             if ( len( tableValue ) && !find( ".", tableValue ) ) {
@@ -1538,18 +1596,21 @@ component displayname="Grammar" accessors="true" singleton {
      */
     public string function wrapQueryTable( required QueryBuilder query, boolean includeAlias = true ) {
         var table = arguments.query.getTableName();
-        if (
-            arguments.includeAlias &&
-            !getUtils().isExpression( table ) &&
-            arguments.query.getAlias() != ""
-        ) {
-            table &= " #arguments.query.getAlias()#";
+        if ( arguments.includeAlias ) {
+            var alias = arguments.query.getAlias();
+            if ( len( alias ) && !getUtils().isExpression( table ) ) {
+                table &= " #alias#";
+            }
         }
         return wrapTable( table, arguments.includeAlias );
     }
 
     public struct function explodeTable( required string table ) {
         var parts = { "alias": "", "table": trim( arguments.table ) };
+        if ( variables.nativeIdentifiers && findOneOf( """'[`", parts.table ) && left( parts.table, 1 ) != "(" ) {
+            var parsed = variables.identifierParser.parseAlias( parts.table );
+            return { table: parsed.name, alias: parsed.alias };
+        }
 
         // Quick check to see if we should bother to use a regex to look for a table alias
         if ( reFind( "\s", parts.table ) ) {
@@ -1569,6 +1630,47 @@ component displayname="Grammar" accessors="true" singleton {
     }
 
     /**
+     * The prefix belongs inside a delimited table or alias, never on its schema.
+     */
+    public string function prefixIdentifier( required string value ) {
+        var prefix = getTablePrefix();
+        if ( variables.nativeIdentifiers && len( prefix ) && variables.identifierParser.isDelimited( arguments.value ) ) {
+            return quoteCatalogIdentifier( prefix & variables.identifierParser.decode( arguments.value ) );
+        }
+        return prefix & arguments.value;
+    }
+
+    /**
+     * Do not scan already compiled SQL for delimiters in a derived table.
+     */
+    public string function wrapDerivedTable( required string sql, required string alias ) {
+        return "(#arguments.sql#)" & getTableAliasOperator() & wrapAlias( prefixIdentifier( arguments.alias ) );
+    }
+
+    private string function wrapDelimitedName(
+        required string value,
+        required boolean isTable,
+        boolean includeAlias = true
+    ) {
+        var parsed = variables.identifierParser.parseName( arguments.value );
+        var parts = parsed.parts;
+        for ( var i = 1; i <= parts.len(); i++ ) {
+            var part = trim( parts[ i ] );
+            if ( !len( part ) ) {
+                throw( type = "QBInvalidIdentifier", message = "Expected a name on both sides of the qualifier." );
+            }
+            parts[ i ] = wrapValue( arguments.isTable && i == parts.len() ? prefixIdentifier( part ) : part );
+        }
+        var wrapped = parts.toList( "." );
+        if ( !arguments.includeAlias || !len( parsed.alias ) ) {
+            return wrapped;
+        }
+        return arguments.isTable
+         ? wrapped & getTableAliasOperator() & wrapAlias( prefixIdentifier( parsed.alias ) )
+         : wrapped & " AS " & wrapValue( parsed.alias );
+    }
+
+    /**
      * Parses and wraps a column from the Builder for use in a sql statement.
      *
      * @column The column to parse and wrap.
@@ -1581,6 +1683,9 @@ component displayname="Grammar" accessors="true" singleton {
         }
 
         if ( arguments.column.type == "builder" ) {
+            if ( variables.nativeIdentifiers ) {
+                return wrapDerivedTable( arguments.column.value.toSQL(), arguments.column.alias );
+            }
             return trim( wrapTable( "(#arguments.column.value.toSQL()#) AS #arguments.column.alias#" ) );
         }
 
@@ -1592,16 +1697,19 @@ component displayname="Grammar" accessors="true" singleton {
         }
 
         var columnValue = arguments.column.value;
-        if (
-            !find( " ", columnValue ) &&
-            !find( chr( 9 ), columnValue ) &&
-            !find( chr( 10 ), columnValue ) &&
-            !find( chr( 11 ), columnValue ) &&
-            !find( chr( 12 ), columnValue ) &&
-            !find( chr( 13 ), columnValue )
-        ) {
-            if ( len( columnValue ) && !find( ".", columnValue ) ) {
+        if ( !findOneOf( variables.identifierWhitespace, columnValue ) ) {
+            var dot = find( ".", columnValue );
+            if ( len( columnValue ) && !dot ) {
                 return wrapValue( columnValue );
+            }
+            if ( variables.nativeIdentifiers && findOneOf( """'[`", columnValue ) ) {
+                return wrapDelimitedName( columnValue, false );
+            }
+            // Avoid two temporary arrays for the common table.column form.
+            if ( dot > 1 && dot < len( columnValue ) && !find( ".", columnValue, dot + 1 ) ) {
+                return wrapValue( left( columnValue, dot - 1 ) ) & "." & wrapValue(
+                    mid( columnValue, dot + 1, len( columnValue ) )
+                );
             }
             var simpleColumnParts = [];
             for ( var simpleColumnPart in columnValue.listToArray( "." ) ) {
@@ -1610,6 +1718,9 @@ component displayname="Grammar" accessors="true" singleton {
             return simpleColumnParts.toList( "." );
         }
 
+        if ( variables.nativeIdentifiers && findOneOf( """'[`", columnValue ) ) {
+            return wrapDelimitedName( columnValue, false );
+        }
         var columnParts = explodeColumnAlias( columnValue );
         arguments.column = columnParts.column;
         var alias = columnParts.alias;
@@ -1726,11 +1837,18 @@ component displayname="Grammar" accessors="true" singleton {
             if ( arguments.column.keyExists( "alias" ) ) {
                 return arguments.column.alias;
             }
+            if ( variables.nativeIdentifiers && arguments.column.value.path.isEmpty() ) {
+                return variables.identifierParser.lastPart( arguments.column.value.column );
+            }
             return arguments.column.value.path.isEmpty()
              ? listLast( arguments.column.value.column, "." )
              : arguments.column.value.path.last();
         } else {
             arguments.column = trim( arguments.column.value );
+            if ( variables.nativeIdentifiers && findOneOf( """[`", arguments.column ) ) {
+                var parsed = variables.identifierParser.parseAlias( arguments.column );
+                return len( parsed.alias ) ? parsed.alias : variables.identifierParser.lastPart( parsed.name );
+            }
         }
 
         var columnParts = explodeColumnAlias( arguments.column );
@@ -1812,7 +1930,32 @@ component displayname="Grammar" accessors="true" singleton {
         }
 
         var normalizedValue = toString( arguments.value );
-        if (
+        if ( variables.nativeIdentifiers ) {
+            // An ordinary name needs neither delimiter parsing nor escaping.
+            if (
+                len(
+                    spanIncluding( normalizedValue, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$" )
+                ) == len( normalizedValue )
+            ) {
+                if ( variables.identifierFold == "lower" ) {
+                    return """#lCase( normalizedValue )#""";
+                }
+                if ( variables.identifierFold == "upper" ) {
+                    return """#uCase( normalizedValue )#""";
+                }
+                return """#normalizedValue#""";
+            }
+            if (
+                len( normalizedValue ) > 2 && left( normalizedValue, 1 ) == """" && find( """", normalizedValue, 2 ) == len(
+                    normalizedValue
+                )
+            ) {
+                return normalizedValue;
+            }
+            normalizedValue = variables.identifierParser.resolve( normalizedValue, variables.identifierFold );
+        } else if ( !find( """", normalizedValue ) ) {
+            return """#normalizedValue#""";
+        } else if (
             len( normalizedValue ) >= 2 &&
             left( normalizedValue, 1 ) == """" &&
             right( normalizedValue, 1 ) == """"
@@ -1973,6 +2116,11 @@ component displayname="Grammar" accessors="true" singleton {
      * Places a standalone schema object in the same schema as its table.
      */
     public string function qualifyObjectNameForTable( required string table, required string objectName ) {
+        if ( variables.nativeIdentifiers && findOneOf( """[`", arguments.table ) ) {
+            var parts = variables.identifierParser.split( arguments.table, "." );
+            parts[ parts.len() ] = arguments.objectName;
+            return parts.toList( "." );
+        }
         if ( listLen( arguments.table, "." ) == 1 ) {
             return arguments.objectName;
         }
@@ -2637,11 +2785,26 @@ component displayname="Grammar" accessors="true" singleton {
      * @return The identifier value to bind to the catalog query.
      */
     public string function prepareSchemaIdentifierForLookup( required string identifier ) {
+        if ( variables.nativeIdentifiers ) {
+            return variables.identifierParser.resolve( arguments.identifier, variables.identifierFold );
+        }
         return arguments.identifier;
     }
 
+    /** Physical names from the catalog are already resolved, even when they contain periods. */
+    public string function quoteCatalogIdentifier( required string value ) {
+        return """" & replace( arguments.value, """", """""", "all" ) & """";
+    }
+
+    /** System tables must not inherit the application's table prefix. */
+    public string function wrapCatalogTable( required string table ) {
+        return variables.nativeIdentifiers ? wrapColumn( { type: "simple", value: arguments.table } ) : wrapTable(
+            arguments.table
+        );
+    }
+
     function compileTableExists( tableName, schemaName = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "information_schema.tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ?";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "information_schema.tables" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ?";
         if ( schemaName != "" ) {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "table_schema" } )# = ?";
         }
@@ -2649,7 +2812,7 @@ component displayname="Grammar" accessors="true" singleton {
     }
 
     function compileColumnExists( table, column, schema = "" ) {
-        var sql = "SELECT 1 FROM #wrapTable( "information_schema.columns" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ? AND #wrapColumn( { "type": "simple", "value": "column_name" } )# = ?";
+        var sql = "SELECT 1 FROM #wrapCatalogTable( "information_schema.columns" )# WHERE #wrapColumn( { "type": "simple", "value": "table_name" } )# = ? AND #wrapColumn( { "type": "simple", "value": "column_name" } )# = ?";
         if ( schema != "" ) {
             sql &= " AND #wrapColumn( { "type": "simple", "value": "table_schema" } )# = ?";
         }
@@ -2662,8 +2825,8 @@ component displayname="Grammar" accessors="true" singleton {
 
     function getShouldWrapValues() {
         var context = variables.shouldWrapValuesContext.get();
-        if ( !isNull( local.context ) && !context.isEmpty() ) {
-            return context.last();
+        if ( !isNull( local.context ) ) {
+            return context.shouldWrapValues;
         }
         if ( isNull( variables.shouldWrapValues ) ) {
             throw( type = "InvalidState", message = "The shouldWrapValues property has not been set." );
@@ -2676,8 +2839,8 @@ component displayname="Grammar" accessors="true" singleton {
             throw( type = "InvalidState", message = "The shouldWrapValues property has not been set." );
         }
         var context = variables.shouldWrapValuesContext.get();
-        if ( !isNull( local.context ) && !context.isEmpty() ) {
-            context[ context.len() ] = arguments.shouldWrap;
+        if ( !isNull( local.context ) ) {
+            context.shouldWrapValues = arguments.shouldWrap;
         } else {
             variables.shouldWrapValues = arguments.shouldWrap;
         }
@@ -2691,13 +2854,12 @@ component displayname="Grammar" accessors="true" singleton {
      * @shouldWrap The wrapping preference, or null to use the current grammar preference.
      */
     public void function pushShouldWrapValuesContext( any shouldWrap ) {
-        var context = variables.shouldWrapValuesContext.get();
-        if ( isNull( local.context ) ) {
-            context = [];
-            variables.shouldWrapValuesContext.set( context );
-        }
-
-        context.append( isNull( arguments.shouldWrap ) ? getShouldWrapValues() : arguments.shouldWrap );
+        // Adobe CF copies arrays across the Java boundary. A struct keeps
+        // updates to the active preference visible until this scope is popped.
+        var context = {
+            "shouldWrapValues": isNull( arguments.shouldWrap ) ? getShouldWrapValues() : arguments.shouldWrap
+        };
+        context.previous = variables.shouldWrapValuesContext.get();
         variables.shouldWrapValuesContext.set( context );
     }
 
@@ -2706,15 +2868,14 @@ component displayname="Grammar" accessors="true" singleton {
      */
     public void function popShouldWrapValuesContext() {
         var context = variables.shouldWrapValuesContext.get();
-        if ( isNull( local.context ) || context.isEmpty() ) {
+        if ( isNull( local.context ) ) {
             throw( type = "InvalidState", message = "There is no shouldWrapValues context to remove." );
         }
 
-        context.deleteAt( context.len() );
-        if ( context.isEmpty() ) {
+        if ( isNull( context.previous ) ) {
             variables.shouldWrapValuesContext.remove();
         } else {
-            variables.shouldWrapValuesContext.set( context );
+            variables.shouldWrapValuesContext.set( context.previous );
         }
     }
 
